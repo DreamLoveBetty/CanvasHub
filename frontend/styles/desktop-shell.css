@@ -10,6 +10,8 @@ body.desk-app[data-theme] {
   overflow: hidden;
   color: var(--desk-color-text-primary);
   font-family: var(--desk-font-family-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   letter-spacing: 0;
   background: var(--desk-shell-app-background);
 }
@@ -363,14 +365,17 @@ body.desk-app[data-theme] .desk-release__header > div {
 
 body.desk-app[data-theme] .desk-release__header span {
   color: var(--desk-release-eyebrow);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.14em;
 }
 
 body.desk-app[data-theme] .desk-release__header h2 {
   margin: 0;
   color: var(--desk-color-text-primary);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-section-title);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
   line-height: var(--desk-line-height-tight);
 }
 
@@ -435,8 +440,9 @@ body.desk-app[data-theme] .desk-release__latest {
 body.desk-app[data-theme] .desk-release__item h3 {
   margin: 9px 0 7px;
   color: var(--desk-color-text-primary);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-label);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
   line-height: var(--desk-line-height-caption);
 }
 
@@ -458,7 +464,7 @@ body.desk-app[data-theme] .desk-release__item ul {
 body.desk-app[data-theme] .desk-release__item li {
   position: relative;
   padding-left: 11px;
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-regular);
   line-height: var(--desk-line-height-normal);
 }
 

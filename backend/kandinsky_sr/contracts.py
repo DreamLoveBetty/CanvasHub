@@ -5,10 +5,11 @@ import math
 from typing import Any, Dict
 
 ENGINE = "kandinsky_imagesr_2_0"
+BACKEND = "mlx"
 MODEL_ID = "kandinsky-imagesr-2.0"
 MODEL_KEY = "kandinsky-imagesr-2.0"
 MODEL_LABEL = "Kandinsky ImageSR 2.0"
-PYTHON_VERSION = "3.12"
+MODEL_VARIANT_LABEL = "Kandinsky ImageSR 2.0 (MLX)"
 EVENT_PREFIX = "KSR_EVENT "
 PREPARE_PREFIX = "KSR_PREPARE "
 TIMEOUT_SECONDS = 3600

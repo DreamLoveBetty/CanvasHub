@@ -23,6 +23,7 @@ body.desk-app[data-theme] .desk-gallery {
   background: var(--desk-gallery-panel-background);
   border-color: var(--desk-gallery-panel-border);
   box-shadow: var(--desk-gallery-panel-shadow);
+  -webkit-font-smoothing: antialiased;
 }
 
 body.desk-app[data-theme] .desk-gallery__header h2 {

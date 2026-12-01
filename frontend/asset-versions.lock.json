@@ -7,8 +7,8 @@
     "sha256": "f8bf8cae1bd794187fae4040b2e7502ff72d8be39497e901218f9818faff77dc"
    },
    "scripts/desktop-api.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "c246ce87af98510d8c4407dc761070036dd091a1a093a5cf3c52a9aaefd87737"
+    "v": "20261128-mio-archive1",
+    "sha256": "ead258b70f639c79ddd57e79d1daf0ad9e70d0739668ce0cfe10a0cf5e409267"
    },
    "scripts/desktop-asr-api.js": {
     "v": "20261111-asr1",
@@ -59,16 +59,16 @@
     "sha256": "0b7d758d27222ffed516ad0b7dbd2e4cabd364a0442e983c999f4f2af5ece09c"
    },
    "scripts/desktop-canvas-connections.js": {
-    "v": "20261127-selection-drag1",
-    "sha256": "16f83c822c65151c2f4e1a1ec1718861df17dd078cf1c190021bcdefee297182"
+    "v": "20261130-colab-single1",
+    "sha256": "7a4a997fb7e6e4a8176e5412bb2e86df3d30003afe4a10c2889908b7f0c2e659"
    },
    "scripts/desktop-canvas-cyimg.js": {
     "v": "20261119-uxseq1",
     "sha256": "0e9c9029525fd37fd786edea46fe4f31510f998de5e95475a24b8f10cc02c801"
    },
    "scripts/desktop-canvas-easycolab-h3.js": {
-    "v": "20261124-easycolab-fix1",
-    "sha256": "f8e97f71b5c8650fb239a93f2e5e3ed31f8061b7b73c2f06fa638175cf278532"
+    "v": "20261130-colab-triprism1",
+    "sha256": "9d45da35bf72dec0197b59f473d57501e38c78d7315fff918d9dc9fb04cc6ba2"
    },
    "scripts/desktop-canvas-generation-config.js": {
     "v": "20261106-comfy-switches1",
@@ -91,8 +91,8 @@
     "sha256": "bc619c8f9088ecd2bc6b53e42a6bc839132005326002ba2cf7f00a6a4da54060"
    },
    "scripts/desktop-canvas-image-group-interaction.js": {
-    "v": "20261017-image-group-melt-sort1",
-    "sha256": "d8b0a540fc7ee7643f3135cca75d037c9fe67c18cc893676ee50aab9be325b55"
+    "v": "20261128-perf2",
+    "sha256": "681d2fbc80ed69988b09ae3956f938102e2721ef92814bdadfaa2e2f386c963d"
    },
    "scripts/desktop-canvas-image-group-melt.js": {
     "v": "20261017-image-group-rounded1",
@@ -107,8 +107,8 @@
     "sha256": "6e583036345a7999042bbedb4acc7abf4aa3f642b6bad17b3e9e8537ae34ec6c"
    },
    "scripts/desktop-canvas-kandinsky-sr.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "2ddb89636a83a47ed222f85a171930e8b56f2c4ce96d402374d0cea5750b124b"
+    "v": "20261129-kandinsky-mlx1",
+    "sha256": "eb8cc6069a74f40e65a7b118990e95dfb08fc061ea51790780162fd68156eb62"
    },
    "scripts/desktop-canvas-krea2.js": {
     "v": "20261119-uxseq1",
@@ -139,16 +139,16 @@
     "sha256": "b93826e20d41af49a57ea9a60668e489908347b5b7fce3995ca57d40230a1f3e"
    },
    "scripts/desktop-canvas-nodes.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "a126ccabb272356f3ea14c3d91a4d57da753497539213e62c56ee56482e99710"
+    "v": "20261130-colab-single1",
+    "sha256": "9749a7fb7c3487760a03fcdebe11c86bb3fa9c3c37c19d62c9b140262982e2c8"
    },
    "scripts/desktop-canvas-port-geometry.js": {
     "v": "20260911-canvas-port-geometry1",
     "sha256": "2bd0a1c434fae79cf3297fc9be0f7b1a5ad36873284eb64789b01db6b70f2a32"
    },
    "scripts/desktop-canvas-port-interaction.js": {
-    "v": "20261109-plate-corners1",
-    "sha256": "ddec133a2cb433008822c4d1a42b479c404b90965fb8c64138604e16ccf13b43"
+    "v": "20261128-perf1",
+    "sha256": "d135f821b3a4b6b27ea9df66280784ad4b312a76950fdfceb8d838e76ed442e0"
    },
    "scripts/desktop-canvas-port-plates.js": {
     "v": "20261127-kandinsky-sr1",
@@ -171,8 +171,8 @@
     "sha256": "55bcd4561c84dc60e841beacb9fb8af15403ba2f62cd4f9aa7591d20e8f937a8"
    },
    "scripts/desktop-canvas-selection.js": {
-    "v": "20261127-selection-meta2",
-    "sha256": "8fabfc60ceaf1e854eebde17448df67c56caefc05df63318905d897f72708ac8"
+    "v": "20261128-perf2",
+    "sha256": "49353f6d1f9318a2ebb5f1b572f17ea89f0c69f091d134bf99de702de68f9beb"
    },
    "scripts/desktop-canvas-text-editor.js": {
     "v": "20261122-b5-perf1",
@@ -199,16 +199,24 @@
     "sha256": "bc85db2faeabaa0328f462180cdd301021b42f68f4646916c514ca54572b6a4d"
    },
    "scripts/desktop-canvas-viewport.js": {
-    "v": "20261115-shift-marquee1",
-    "sha256": "14f1e37ddcb0a3b33b735f9cfdb27191670f7a4ecada2a424579d2231b554b66"
+    "v": "20261128-perf1",
+    "sha256": "da12fc305129bb7e2737a6f95c3e08b96fd1aedebad00fef9fb5227302a92f4f"
    },
    "scripts/desktop-canvas-workflow.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "43794edd86aca4682d25b5f2422c6d1b0f1abd1905ab86d88c8eb0cb12b19fef"
+    "v": "20261130-colab-single1",
+    "sha256": "7a198dbe2a760e25718fa08bbd28cd2db1168603af944e2ddecdb2a49eec426a"
    },
    "scripts/desktop-canvas.js": {
-    "v": "20261127-selection-drag3",
-    "sha256": "51070ecf3e397737252fd8a8f39b044f6bcbc6297f4fb341c9b2cdcac9e2414d"
+    "v": "20261129-colab-direct2",
+    "sha256": "3e4a1433649882ce667bc5ca821c32569571af888fb0301a9966f485d6dcd9c1"
+   },
+   "scripts/desktop-colab-api.js": {
+    "v": "20261129-colab-direct1",
+    "sha256": "362e93cf8e540f306bdee99cc39cde40c9454b157af8f7fad4728ba2dc4b15a0"
+   },
+   "scripts/desktop-colab-settings.js": {
+    "v": "20261130-colab-triprism1",
+    "sha256": "05972cbdc1c75382715d52bd06beb023221924ac4e5cdc9de4bb16d7cf44875e"
    },
    "scripts/desktop-color-bloom.js": {
     "v": "20261019-color-drag1",
@@ -235,12 +243,12 @@
     "sha256": "f7baaa94cc5b043214f7213d2bad0f6ac981a46a6c717a3888083f4f1df8488d"
    },
    "scripts/desktop-easycolab-h3-api.js": {
-    "v": "20261123-easycolab-h3-1",
-    "sha256": "662b9238ff3a0ae4ed82a5dad7b6337e77ef7cd3a66d3ae5fb9a9297799a81af"
+    "v": "20261129-colab-models1",
+    "sha256": "e9fd6f485bae8da7587dc97bdb08d6ba0fe6c496c73e0a477231c22c33c8bfc4"
    },
    "scripts/desktop-easycolab-h3-model.js": {
-    "v": "20261124-easycolab-fix1",
-    "sha256": "d1dc7a57e241f5904a6f5ea79ab85bc9bfe85964048744b5d66ce8eebf5aa95d"
+    "v": "20261130-colab-triprism1",
+    "sha256": "ae9566114464432b5c23d7fb4ed6a89f75e8ffeeb2f9c4b528cf686a90d4634b"
    },
    "scripts/desktop-file-results.js": {
     "v": "20261122-b5-perf1",
@@ -253,6 +261,10 @@
    "scripts/desktop-gallery-facets.js": {
     "v": "20261030-gallery-facets1",
     "sha256": "b5450065bb152bbc004ad244dda9202ade3492f4d2028eafa590005ee98bfb48"
+   },
+   "scripts/desktop-gallery-mio.js": {
+    "v": "20261128-mio-archive1",
+    "sha256": "d0204acefd5efafab692092dc5bd2cf290e5fc613d2b918c8d2844174dfb5400"
    },
    "scripts/desktop-gallery-pinterest.js": {
     "v": "20261019-pinterest-switch1",
@@ -287,8 +299,8 @@
     "sha256": "a23d96d2a8124ffbd56ad944983f96a6d169c967e36c78d4ef01e4ec9a843375"
    },
    "scripts/desktop-history.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "f284da9d2604640d2efd2d82f5f9c7a915eace5268f2af40a3dae4552a85951c"
+    "v": "20261130-colab-h3perf1",
+    "sha256": "174fda822f45c88d84095c72e458788d776ab5bc928269e361bd8312604b67d9"
    },
    "scripts/desktop-i18n.js": {
     "v": "20261122-b5-perf1",
@@ -303,8 +315,8 @@
     "sha256": "b664846685f34f6188081b3cdc5bb6c4bde3039ca980edc341dc135c539c3984"
    },
    "scripts/desktop-kandinsky-sr-tools.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "f0bbcd6b1bca1cfe8950b751e4d62727318f36d902a5d77712a23da45e0eb92c"
+    "v": "20261129-kandinsky-mlx1",
+    "sha256": "5de6a1f2283fb2e96600279b1fdb302819134a5b9815d7e84cb1d113f584d7cf"
    },
    "scripts/desktop-krea2-api.js": {
     "v": "20261116-retire-pe1",
@@ -491,8 +503,8 @@
     "sha256": "43e81dc5525b3de0c5613d1e35cf12222c76d74610a18f3f9eb899bac8922cf7"
    },
    "scripts/desktop-settings.js": {
-    "v": "20261127-ext-hooks1",
-    "sha256": "bfde562e5f4069381f4bd3bda659afc7509edc43fbc8349046a00ba1bf579ce1"
+    "v": "20261130-colab-logs3",
+    "sha256": "b9e3d703a059aad138ba682da38a9d10ae0146a2dff46f2df50afa91ea1ce780"
    },
    "scripts/desktop-state-icon.js": {
     "v": "20261004-state-icons1",
@@ -511,12 +523,12 @@
     "sha256": "cf0f411f2b31340ba1482de6fd3a8e495a288e9c3741be71a1abbd2b1a8b810c"
    },
    "scripts/desktop-theme-ripple-snapshot.js": {
-    "v": "20261108-runner-slider2",
-    "sha256": "595673d29eb3b4bc678b2dd8ee834bac7864874f8a43b0e1d2622aea498a27ab"
+    "v": "20261128-perf1",
+    "sha256": "151d6eff7734f350124577ea9710de51b6e4efe9b662c0ce65bb5b8816d14c37"
    },
    "scripts/desktop-theme-ripple.js": {
-    "v": "20261108-runner-slider1",
-    "sha256": "ec20bced3d4857f31e77e46ea14a9b01b19a837e9ee792fb05f6c7648adfffac"
+    "v": "20261128-perf1",
+    "sha256": "52fe176c6cba771d07ea975e8677565817a4bd035639083e522bbef26b7a51b2"
    },
    "scripts/desktop-video-compose-autosub.js": {
     "v": "20261111-asr1",
@@ -602,13 +614,17 @@
     "v": "20261126-link-menu-cap1",
     "sha256": "2e06d84180dacb65788283cf315ab8e9820a9dd9edccc2cbb79c711c17496217"
    },
+   "styles/desktop-colab-settings.css": {
+    "v": "20261129-colab-models2",
+    "sha256": "ee6599e986e92ec4d93990de47f748461da41a34b8285e3c6beb4b701dd28d3f"
+   },
    "styles/desktop-color-bloom.css": {
     "v": "20261111-type-scale1",
     "sha256": "5bdad8284c37ffe428f4929f64e0dff473192398ea540a39f76dc6c178e49b07"
    },
    "styles/desktop-compare.css": {
-    "v": "20261111-type-scale1",
-    "sha256": "10c9b6b5f072046b5060825627241a890d855cf15ea791260d7915d8af82de5d"
+    "v": "20261128-plan-a-type1",
+    "sha256": "eb9b08273b96e662aa8c068e928d3aa353cb7d3ab8451952989378564720957e"
    },
    "styles/desktop-control-material.css": {
     "v": "20261112-graphite-keys2",
@@ -627,28 +643,32 @@
     "sha256": "3d5a921dfaff8d1b97b0794260c80ef2d94a364f838364c917037a2c50094431"
    },
    "styles/desktop-easycolab-h3.css": {
-    "v": "20261124-easycolab-notch1",
-    "sha256": "43a3e3204023e839f11089b9b7ec8f0ce1f6bbf4f15a500bed0fcefc17a0eff6"
+    "v": "20261129-colab-direct2",
+    "sha256": "4232fb480ec0cfdec639a7cacbe03ce2644263b50c83af31f5ae5b845889063f"
    },
    "styles/desktop-file-results.css": {
     "v": "20261122-b2-type1",
     "sha256": "e99ec951a1a58b9b1a52076c4af527effbc0117046780d479cd7ece048418919"
    },
    "styles/desktop-gallery-audio.css": {
-    "v": "20261111-type-scale1",
-    "sha256": "c99a3460152057461acdb3308291ef8429cf35a826397825b6103d7798887100"
+    "v": "20261128-gallery-italic1",
+    "sha256": "f2b707b1467e77eef6ca7b125417f8b2ea13c079dc697a1327da749d08f64569"
    },
    "styles/desktop-gallery-geometry.css": {
-    "v": "20261123-b6-polish1",
-    "sha256": "b0c38c6197c119ef6736fb5dfdadaf51200c41a8597169f0d654079a4d642a86"
+    "v": "20261128-plan-a-type1",
+    "sha256": "3f99f86d10bce9903d396dc944ff9d11f2ff5632cb2ae8b772b5d3fb13bb08bc"
+   },
+   "styles/desktop-gallery-mio.css": {
+    "v": "20261128-mio-5col1",
+    "sha256": "b894e22d2fc9471f98abad5fc0ad35e39ff16d7c5766fbf0192c090d66247a46"
    },
    "styles/desktop-gallery.css": {
-    "v": "20261123-b6-polish1",
-    "sha256": "1ed6c81abd785e0f82b4302c5cdbdc8ee10dd5dbfafc9da6c56af10160142605"
+    "v": "20261128-gallery-type2",
+    "sha256": "6cb2a27f2bafc8607ab33d2175d3e8918599d6c8f3017aa42a02e309cc747dc4"
    },
    "styles/desktop-geometry.css": {
-    "v": "20261123-slime-runner3",
-    "sha256": "83064e28b9dd15ec05e2c6eab8e545d13d13d7a958c963a2fbea1b44643176d0"
+    "v": "20261128-perf1",
+    "sha256": "28a1823c3d583477a862c8a2dc8fdc83c06d8ecb255c089cbc499d953a5aac7a"
    },
    "styles/desktop-google-web-geometry.css": {
     "v": "20261112-cookie-field2",
@@ -695,12 +715,12 @@
     "sha256": "afbdf0f73d5fa9266381f5272c19437f710f839c68d914e940fa72cf4c3bf190"
    },
    "styles/desktop-liquid.css": {
-    "v": "20261127-selection-meta2",
-    "sha256": "d12a27849e0fc8b8b897cf6cbfdc6b3b37c23e95a05338edcddd6a748a600c66"
+    "v": "20261128-perf1",
+    "sha256": "e4b20035b09ea38769aa12de02c9627f977bb95abcbcaf80d0758286a1919967"
    },
    "styles/desktop-lora.css": {
-    "v": "20261111-type-scale1",
-    "sha256": "9256424e25bb378b800e060956c2d6c1403ee9f4e73dc472ddaddd6f763a6d04"
+    "v": "20261128-gallery-italic1",
+    "sha256": "7cdcffc974c40b74140778cde2eb4c14b60bbd1632f8d721967a380bbd01eb23"
    },
    "styles/desktop-moss-geometry.css": {
     "v": "20261113-local-node-layout1",
@@ -711,8 +731,8 @@
     "sha256": "aff1003eb0c891f672f3d85fcc53d50e6df73b4b03bad9d9cdc19922f3a5ab9c"
    },
    "styles/desktop-motion.css": {
-    "v": "20261122-b5-perf2",
-    "sha256": "30586ddfefe497b01a38732328fb8594c4bbe89957ffd410014822c8749cfcd4"
+    "v": "20261128-perf1",
+    "sha256": "5db9acb3c024e23747c5f0b5a35a64156e00f31793057ba62850fb35e0760539"
    },
    "styles/desktop-music.css": {
     "v": "20261116-yue-shell2",
@@ -723,8 +743,8 @@
     "sha256": "d9b3ec4a4bf73d57c1ac8ba8b15060a2e62218410c4b0ac235c0b17605a4e42f"
    },
    "styles/desktop-performance.css": {
-    "v": "20261122-b5-perf1",
-    "sha256": "06eefa47835528ab00253337fcc6b911c00d71ed8550b2ebb67ae15a1c3a432e"
+    "v": "20261128-perf2",
+    "sha256": "affc40ad1093a9ef22bc3b67485bf6aa33d0b9ac6ac7cc0ce127a03681183978"
    },
    "styles/desktop-pose-editor-geometry.css": {
     "v": "20261101-select-font1",
@@ -751,8 +771,8 @@
     "sha256": "528c0536c47e836fcc10d45472cce1a9082259c79b2ac3bd4825aa2b7933d016"
    },
    "styles/desktop-prompt-library.css": {
-    "v": "20261122-b3-craft1",
-    "sha256": "59272ab0d2ae3e75daec4fc65865c963e87aad6a62d313c6ad544960ce2e1c77"
+    "v": "20261128-plan-a-type1",
+    "sha256": "ed1e0ef60843f9c61e0322d6f6c42d801c9c8825c8c499cbc5c9d5cda842e25d"
    },
    "styles/desktop-qwen21.css": {
     "v": "20261119-uxseq1",
@@ -767,16 +787,16 @@
     "sha256": "6e48a4a315d5a67808aeac97d52b2d25889dc6824fbc069bf4cdbbe9b0403991"
    },
    "styles/desktop-shell-geometry.css": {
-    "v": "20261127-selection-meta2",
+    "v": "20261128-perf2",
     "sha256": "e8d0477697a792594607f84bc8ba43d71191b12db435f215c2af94153622a11b"
    },
    "styles/desktop-shell.css": {
-    "v": "20261123-b6-polish1",
-    "sha256": "8bf2c1d90b910469e576cbcac2b01600f570fc05b626ae4159a3abda9391a19e"
+    "v": "20261128-plan-a-type1",
+    "sha256": "ad69421f6b7f9bd12c52640c4cb121e8b65521e1a3068f9cb8c6b1fd21f0875e"
    },
    "styles/desktop-tokens.css": {
-    "v": "20261126-local-ext1",
-    "sha256": "5ade08b3107cce834f9773fe143c86456528b45666e4cc46cd3758c83a49a6ab"
+    "v": "20261128-perf1",
+    "sha256": "63c1285951f5137ad89caed2266fdfd7ede84df0334c5fde59fd5f3f062191e8"
    },
    "styles/desktop-video-control.css": {
     "v": "20261111-type-scale1",

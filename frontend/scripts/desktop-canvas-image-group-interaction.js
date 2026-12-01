@@ -539,14 +539,31 @@
     const sourceNode = DesktopState.state.canvas.nodes[interaction.nodeId];
     const sourceElement = getNodeElement(interaction.nodeId);
     if (sourceNode?.type !== 'image' || !imageNodeSource(sourceNode) || !sourceElement) return null;
-    const sourceRect = sourceElement.getBoundingClientRect();
+    const dragCache = interaction.dragCache;
+    const scale = Number(dragCache?.scale) || 0;
+    const worldRect = dragCache?.worldRect;
+    const nodeSizes = dragCache?.nodeSizes;
+    const screenRectFor = (node, element) => {
+      if (worldRect && scale > 0 && nodeSizes && typeof nodeSizes.get === 'function') {
+        const size = nodeSizes.get(node.id);
+        if (size) {
+          const left = worldRect.left + node.x * scale;
+          const top = worldRect.top + node.y * scale;
+          const width = size.width * scale;
+          const height = size.height * scale;
+          return { left, top, right: left + width, bottom: top + height, width, height };
+        }
+      }
+      return element.getBoundingClientRect();
+    };
+    const sourceRect = screenRectFor(sourceNode, sourceElement);
     const excludedIds = new Set(interaction.groupIds || [interaction.nodeId]);
     let winner = null;
     Object.values(DesktopState.state.canvas.nodes || {}).forEach(node => {
       if (!eligibleImageGroupProximityTarget(node, interaction.nodeId, excludedIds)) return;
       const element = getNodeElement(node.id);
       if (!element) return;
-      const targetRect = element.getBoundingClientRect();
+      const targetRect = screenRectFor(node, element);
       const distance = rectGapDistance(sourceRect, targetRect);
       if (distance > threshold) return;
       const score = distance - (node.type === 'image_group' ? 0.25 : 0);

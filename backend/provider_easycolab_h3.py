@@ -36,11 +36,18 @@ VIDEO_SIZE_PRESETS = (
 
 IMAGE_SIZE_PRESETS = (
     {"value": "2048x2048", "label": "2048×2048 · 1:1 4MP 超清推荐", "width": 2048, "height": 2048},
-    {"value": "4096x4096", "label": "4096×4096 · 1:1 16MP 原生 4K", "width": 4096, "height": 4096},
-    {"value": "5472x3072", "label": "5472×3072 · 16:9 16MP 电影 4K", "width": 5472, "height": 3072},
-    {"value": "3072x5472", "label": "3072×5472 · 9:16 16MP 竖版 4K", "width": 3072, "height": 5472},
-    {"value": "4736x3552", "label": "4736×3552 · 4:3 16MP 商业 4K", "width": 4736, "height": 3552},
-    {"value": "3552x4736", "label": "3552×4736 · 3:4 16MP 人像 4K", "width": 3552, "height": 4736},
+    {"value": "2176x3840", "label": "2176×3840 · 9:16 8MP 竖版超清 (推荐高速)", "width": 2176, "height": 3840},
+    {"value": "3840x2176", "label": "3840×2176 · 16:9 8MP 横版超清 (推荐高速)", "width": 3840, "height": 2176},
+    {"value": "2496x3328", "label": "2496×3328 · 3:4 8MP 人像超清 (推荐高速)", "width": 2496, "height": 3328},
+    {"value": "3328x2496", "label": "3328×2496 · 4:3 8MP 商业超清 (推荐高速)", "width": 3328, "height": 2496},
+    {"value": "2880x2880", "label": "2880×2880 · 1:1 8MP 方形超清 (推荐高速)", "width": 2880, "height": 2880},
+    {"value": "1536x2720", "label": "1536×2720 · 9:16 4MP 竖版快速", "width": 1536, "height": 2720},
+    {"value": "2720x1536", "label": "2720×1536 · 16:9 4MP 横版快速", "width": 2720, "height": 1536},
+    {"value": "4096x4096", "label": "4096×4096 · 1:1 16MP 原生 4K (耗时较长)", "width": 4096, "height": 4096},
+    {"value": "5472x3072", "label": "5472×3072 · 16:9 16MP 电影 4K (耗时较长)", "width": 5472, "height": 3072},
+    {"value": "3072x5472", "label": "3072×5472 · 9:16 16MP 竖版 4K (耗时较长)", "width": 3072, "height": 5472},
+    {"value": "4736x3552", "label": "4736×3552 · 4:3 16MP 商业 4K (耗时较长)", "width": 4736, "height": 3552},
+    {"value": "3552x4736", "label": "3552×4736 · 3:4 16MP 人像 4K (耗时较长)", "width": 3552, "height": 4736},
     {"value": "1344x768", "label": "1344×768 · 16:9 快速预览", "width": 1344, "height": 768},
     {"value": "1024x1024", "label": "1024×1024 · 1:1 快速预览", "width": 1024, "height": 1024},
 )
@@ -113,6 +120,38 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "size_presets": list(VIDEO_SIZE_PRESETS),
         "frame_presets": list(H3_FRAME_PRESETS),
     },
+    "minimax_h3_triprism": {
+        "id": "minimax_h3_triprism",
+        "kind": "video",
+        "label": "TriPRISM (H3 三融合 · BF16 · 8 步)",
+        "short_label": "TriPRISM",
+        "repo_id": "OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism",
+        "summary": "Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 (37.5GB) + DMAD/PDMD/Realism · 8 步无限制音视频，支持多图参考 (<Picture 1..9>) 与声纹克隆 (<Audio 1>)",
+        "default_mode": "t2va",
+        "modes": [
+            {"id": "t2va", "label": "文生音视频", "max_images": 0, "max_audios": 0, "requires_media": False},
+            {"id": "multiref", "label": "多图 + 声纹参考", "max_images": 9, "max_audios": 1, "requires_media": True},
+            {"id": "fl2va", "label": "首尾帧生视频", "max_images": 2, "max_audios": 0, "requires_media": True},
+        ],
+        "defaults": {
+            "width": 1056,
+            "height": 608,
+            "num_frames": 124,
+            "num_inference_steps": 8,
+            "fps": 24,
+            "ref_image_size": "match",
+            "seed": -1,
+            "batch_count": 1,
+        },
+        "steps_range": {"min": 4, "max": 20, "step": 1, "fixed": False},
+        "supports_audio_ref": True,
+        "supports_ref_image_size": True,
+        "supports_corrector": False,
+        "supports_negative": True,
+        "supports_soundscape": True,
+        "size_presets": list(VIDEO_SIZE_PRESETS),
+        "frame_presets": list(H3_FRAME_PRESETS),
+    },
     "minimax_h3": {
         "id": "minimax_h3",
         "kind": "video",
@@ -120,6 +159,12 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "short_label": "MiniMax-H3",
         "repo_id": "MiniMaxAI/MiniMax-H3",
         "summary": "官方 33B BF16 原生满血音视频模型，支持文生音视频与首尾帧过渡",
+        "cloud_registration": {
+            "repo_id": "MiniMaxAI/MiniMax-H3",
+            "custom_name": "MiniMax-H3 (33B BF16 原生)",
+            "include_pattern": "",
+            "modality": "video_audio",
+        },
         "default_mode": "t2va",
         "modes": [
             {"id": "t2va", "label": "文生音视频", "max_images": 0, "max_audios": 0, "requires_media": False},
@@ -146,14 +191,14 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
     "minimax_h3_image": {
         "id": "minimax_h3_image",
         "kind": "image",
-        "label": "MiniMax-H3-Image (33B · 4K)",
+        "label": "MiniMax-H3-Image (Pruned BF16 · 无限制 4K)",
         "short_label": "H3-Image 4K",
-        "repo_id": "MiniMaxAI/MiniMax-H3-Image",
-        "summary": "6 步 PDD 蒸馏原生 4K 文生图与 1~2 张参考图指令修图 (<Picture 1>/<Picture 2>)",
+        "repo_id": "Comfy-Org/MiniMax-H3-Image",
+        "summary": "ComfyUI 原生节点 · Pruned BF16 主干 (37.5GB) + Heretic 无审核 NVFP4 编码器 (14.6GB 共享) + FP16 VAE (~53GB 全驻显存) · 6 步 4K 文生图与 1~9 张参考图修图",
         "default_mode": "t2i",
         "modes": [
             {"id": "t2i", "label": "6 步原生 4K 文生图", "max_images": 0, "max_audios": 0, "requires_media": False},
-            {"id": "i2i_edit", "label": "多参考图指令修图", "max_images": 2, "max_audios": 0, "requires_media": True},
+            {"id": "i2i_edit", "label": "多参考图指令修图", "max_images": 9, "max_audios": 0, "requires_media": True},
         ],
         "defaults": {
             "width": 2048,
@@ -270,29 +315,106 @@ class EasyColabH3Client:
         query = f"?{'&'.join(params)}" if params else ""
         return self._request_json("GET", f"/minimax_api/status{query}", timeout=15)
 
+    @staticmethod
+    def _with_registration_fields(
+        payload: dict[str, Any],
+        *,
+        repo_id: str = "",
+        include_pattern: str = "",
+        custom_name: str = "",
+        modality: str = "auto",
+    ) -> dict[str, Any]:
+        repo = str(repo_id or "").strip()
+        if repo:
+            payload["repo_id"] = repo
+            if include_pattern:
+                payload["include_pattern"] = str(include_pattern).strip()
+            if custom_name:
+                payload["custom_name"] = str(custom_name).strip()
+            if modality and modality != "auto":
+                payload["modality"] = str(modality).strip()
+        return payload
+
+    def select_model(
+        self,
+        model_id: str,
+        *,
+        repo_id: str = "",
+        include_pattern: str = "",
+        custom_name: str = "",
+        modality: str = "auto",
+    ) -> dict[str, Any]:
+        payload = self._with_registration_fields(
+            {"model_id": model_id},
+            repo_id=repo_id,
+            include_pattern=include_pattern,
+            custom_name=custom_name,
+            modality=modality,
+        )
+        return self._request_json(
+            "POST",
+            "/minimax_api/select_model",
+            payload=payload,
+            timeout=30,
+        )
+
     def load_model(
         self,
         model_id: str,
         *,
         precision_mode: str = "bf16",
         offload_mode: str = "disk",
+        repo_id: str = "",
+        include_pattern: str = "",
+        custom_name: str = "",
+        modality: str = "auto",
     ) -> dict[str, Any]:
-        return self._request_json(
-            "POST",
-            "/minimax_api/load_model",
-            payload={
+        payload = self._with_registration_fields(
+            {
                 "model_id": model_id,
                 "precision_mode": precision_mode,
                 "offload_mode": offload_mode,
             },
+            repo_id=repo_id,
+            include_pattern=include_pattern,
+            custom_name=custom_name,
+            modality=modality,
+        )
+        return self._request_json(
+            "POST",
+            "/minimax_api/load_model",
+            payload=payload,
             timeout=30,
         )
 
-    def download_model(self, model_id: str) -> dict[str, Any]:
+    def download_model(
+        self,
+        model_id: str,
+        *,
+        repo_id: str = "",
+        include_pattern: str = "",
+        custom_name: str = "",
+        modality: str = "auto",
+    ) -> dict[str, Any]:
+        payload = self._with_registration_fields(
+            {"model_id": model_id},
+            repo_id=repo_id,
+            include_pattern=include_pattern,
+            custom_name=custom_name,
+            modality=modality,
+        )
         return self._request_json(
             "POST",
             "/minimax_api/download_model",
-            payload={"model_id": model_id},
+            payload=payload,
+            timeout=30,
+        )
+
+    def unload_model(self, model_id: str = "") -> dict[str, Any]:
+        return self._request_json(
+            "POST",
+            "/minimax_api/unload_model",
+            payload={"model_id": str(model_id or "").strip()},
             timeout=30,
         )
 

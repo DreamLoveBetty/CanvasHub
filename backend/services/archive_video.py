@@ -183,7 +183,7 @@ def _archive_video_task_map(*, H3_VIDEO_TASK_TYPE, Path, get_all_tasks, _ARCHIVE
 
 _VIDEO_PROVIDER_LABELS = {
     'minimax-h3-video': 'MiniMax H3',
-    'easycolab-h3-video': 'EasyColab H3',
+    'easycolab-h3-video': 'Colab H3',
     'cyimg-video': 'Cyimg',
     'comfy': 'ComfyUI',
 }

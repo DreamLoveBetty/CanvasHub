@@ -202,7 +202,9 @@ body.desk-app[data-theme] .desk-compare__label {
   overflow: hidden;
   padding: 6px 10px;
   color: var(--desk-compare-label-ink);
-  font-weight: var(--desk-font-weight-semibold);
+  font-family: var(--desk-font-family-serif);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
   background: var(--desk-compare-label-background);
@@ -255,7 +257,9 @@ body.desk-app[data-theme] .desk-compare__section {
 body.desk-app[data-theme] .desk-compare__section p {
   margin: 0;
   color: var(--desk-compare-caption-ink);
-  font-weight: var(--desk-font-weight-semibold);
+  font-family: var(--desk-font-family-serif);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
 }
 
 body.desk-app[data-theme] .desk-compare__section pre {
@@ -265,7 +269,7 @@ body.desk-app[data-theme] .desk-compare__section pre {
   overflow: auto;
   color: var(--desk-compare-value-ink);
   font-family: inherit;
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-regular);
   white-space: pre-wrap;
   word-break: break-word;
   background: var(--desk-compare-prompt-background);
@@ -298,7 +302,7 @@ body.desk-app[data-theme] .desk-compare__diff-row.is-different {
 body.desk-app[data-theme] .desk-compare__diff-row span {
   overflow: hidden;
   color: var(--desk-compare-row-label-ink);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -306,7 +310,10 @@ body.desk-app[data-theme] .desk-compare__diff-row span {
 body.desk-app[data-theme] .desk-compare__diff-row strong {
   overflow: hidden;
   color: var(--desk-compare-row-value-ink);
-  font-weight: var(--desk-font-weight-semibold);
+  font-family: var(--desk-font-family-serif);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -316,7 +323,9 @@ body.desk-app[data-theme] .desk-compare__empty {
   min-height: 56px;
   place-items: center;
   color: var(--desk-compare-empty-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-caption);
+  font-style: italic;
 }
 
 @media (max-width: 980px) {
@@ -368,5 +377,5 @@ body.desk-app .desk-compare__tools button:hover:not(:disabled) { background:var(
 body.desk-app .desk-compare__tools button:focus-visible { outline:2px solid var(--desk-color-accent); outline-offset:2px; }
 body.desk-app .desk-compare__tools button:disabled { opacity:.4; cursor:default; }
 body.desk-app .desk-compare__tools output { min-width:48px; text-align:center; font-size:var(--desk-font-size-label); font-variant-numeric:tabular-nums; }
-body.desk-app .desk-compare__hint { font-size:var(--desk-font-size-caption); color:var(--desk-node-muted-ink); white-space:nowrap; padding:0 5px; }
+body.desk-app .desk-compare__hint { font-family:var(--desk-font-family-serif); font-size:var(--desk-font-size-caption); font-style:italic; color:var(--desk-node-muted-ink); white-space:nowrap; padding:0 5px; }
 @media(max-width:1100px) { body.desk-app .desk-compare__hint { display:none; } }

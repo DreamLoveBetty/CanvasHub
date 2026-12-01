@@ -63,7 +63,9 @@ body.desk-app {
   --desk-bottombar-clearance: 40px;
   overflow: hidden;
   color: var(--desk-ink);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Segoe UI", sans-serif;
+  font-family: var(--desk-font-family-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   background:
     radial-gradient(circle at 18% 12%, rgba(8, 79, 189, 0.22), transparent 28%),
     radial-gradient(circle at 84% 24%, rgba(54, 210, 176, 0.18), transparent 24%),
@@ -105,22 +107,17 @@ body.desk-app.theme-is-transitioning .desk-node-palette,
 body.desk-app.theme-is-transitioning .desk-history,
 body.desk-app.theme-is-transitioning .desk-zoom-controls,
 body.desk-app.theme-is-transitioning .desk-selection-toolbar,
-body.desk-app.theme-is-transitioning .desk-settings,
+body.desk-app.theme-is-transitioning .desk-settings.is-open,
 body.desk-app.theme-is-transitioning .desk-settings-info-tip,
-body.desk-app.theme-is-transitioning .desk-gallery,
+body.desk-app.theme-is-transitioning .desk-gallery.is-open,
 body.desk-app.theme-is-transitioning .desk-prompt-drawer,
 body.desk-app.theme-is-transitioning .desk-status-tip,
 body.desk-app.theme-is-transitioning .desk-glass {
   transition:
-    background 360ms cubic-bezier(0.42, 0, 0.58, 1),
-    background-color 360ms cubic-bezier(0.42, 0, 0.58, 1),
-    border-color 320ms ease,
-    box-shadow 360ms ease,
-    color 260ms ease,
-    opacity 260ms ease,
-    filter 320ms ease,
-    -webkit-backdrop-filter 360ms ease,
-    backdrop-filter 360ms ease;
+    background-color 280ms cubic-bezier(0.42, 0, 0.58, 1),
+    border-color 260ms ease,
+    color 220ms ease,
+    opacity 220ms ease;
 }
 
 body.desk-app.theme-is-transitioning::before {
@@ -266,13 +263,12 @@ body.desk-app.theme-reveal-transitioning {
   --desk-theme-ripple-rim: rgba(255, 255, 255, 0.95);
 }
 
-/* Snapshot reveal (desktop-theme-ripple-snapshot.js): no UA cross-fade. Both page snapshots
-   go through the module's displacement filter; the new one is clipped by its animation. */
+/* Snapshot reveal (desktop-theme-ripple-snapshot.js): no UA cross-fade; the new page
+   snapshot is clipped cleanly by the scrubbed Web Animation without expensive SVG refraction. */
 :root[data-theme-ripple="snapshot"]::view-transition-old(root),
 :root[data-theme-ripple="snapshot"]::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
-  filter: url(#deskThemeRippleRefraction);
 }
 
 :root[data-theme-ripple="snapshot"]::view-transition-group(desk-theme-ripple-edge),
@@ -397,9 +393,9 @@ body.desk-app[data-theme="dark"] .desk-runner-slider {
   box-shadow: var(--desk-shadow);
 }
 
-@supports (backdrop-filter: blur(24px)) {
+@supports (backdrop-filter: blur(14px)) {
   .desk-glass {
-    backdrop-filter: blur(24px) saturate(1.3);
+    backdrop-filter: blur(14px) saturate(1.26);
   }
 }
 
@@ -459,8 +455,11 @@ button:disabled {
 
 .desk-release__meta time {
   margin-left: auto;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
+  font-variant-numeric: tabular-nums;
 }
 
 
@@ -3485,7 +3484,10 @@ body.desk-app[data-theme="dark"] .desk-image-editor__canvas-wrap {
 
 
 .desk-history__header strong {
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-body-strong);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
 }
 
 
@@ -3529,7 +3531,9 @@ body.desk-app[data-theme="dark"] .desk-image-editor__canvas-wrap {
   overflow: hidden;
   max-width: none;
   margin-bottom: 3px;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-caption);
+  font-weight: var(--desk-font-weight-medium);
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4193,8 +4197,9 @@ body.desk-history-collapsed .desk-gallery {
 
 .desk-settings__title h2 {
   margin: 0;
-  letter-spacing: -0.02em;
-  line-height: 1.05;
+  font-family: var(--desk-font-family-serif);
+  letter-spacing: 0.04em;
+  line-height: 1.15;
 }
 
 
@@ -4649,13 +4654,18 @@ body.desk-history-collapsed .desk-gallery {
   margin: 0 0 3px;
   color: var(--desk-blue);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 
 .desk-gallery__header h2 {
   margin: 0;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-panel-title);
-  line-height: 1.1;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.04em;
+  line-height: 1.15;
 }
 
 .desk-gallery__actions {
@@ -4715,7 +4725,9 @@ body.desk-history-collapsed .desk-gallery {
   height: 24px;
   padding: 0 8px;
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   background: transparent;
   border: 0;
@@ -5020,7 +5032,8 @@ body.desk-history-collapsed .desk-gallery {
   background: transparent;
   border: 0;
   border-radius: 7px;
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.05em;
   line-height: 1;
   text-overflow: ellipsis;
 }
@@ -5054,6 +5067,7 @@ body.desk-history-collapsed .desk-gallery {
   border: 0;
   outline: 0;
   font-size: var(--desk-font-size-caption);
+  letter-spacing: 0.02em;
 }
 
 .desk-gallery-filter {
@@ -5062,6 +5076,7 @@ body.desk-history-collapsed .desk-gallery {
   height: 30px;
   padding: 0 7px;
   font-size: var(--desk-font-size-caption);
+  letter-spacing: 0.02em;
   border-radius: 10px;
 }
 
@@ -5074,7 +5089,9 @@ body.desk-history-collapsed .desk-gallery {
   min-height: 21px;
   padding: 0 8px;
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-regular);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   border: 1px solid rgba(255, 255, 255, 0.52);
   border-radius: 999px;
@@ -5674,9 +5691,11 @@ a.desk-pinterest-profile-home-link:hover {
   padding: 2px 5px;
   overflow: hidden;
   color: rgba(18, 26, 34, 0.84);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
   font-style: normal;
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5757,8 +5776,10 @@ a.desk-pinterest-profile-home-link:hover {
 .desk-gallery-card__meta strong {
   overflow: hidden;
   color: rgba(18, 26, 34, 0.92);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
   line-height: 1.22;
   text-shadow: none;
   text-overflow: ellipsis;
@@ -5772,11 +5793,21 @@ a.desk-pinterest-profile-home-link:hover {
   white-space: nowrap;
 }
 
+.desk-gallery-set strong {
+  font-family: var(--desk-font-family-serif);
+  font-size: var(--desk-font-size-body-strong);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
+}
+
 .desk-gallery-card__meta-copy span,
 .desk-gallery-card__meta-copy em {
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-style: normal;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
   line-height: var(--desk-line-height-tight);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5785,14 +5816,18 @@ a.desk-pinterest-profile-home-link:hover {
 .desk-gallery-set em {
   overflow: hidden;
   color: var(--desk-muted);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-style: normal;
+  font-style: italic;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .desk-gallery-card__meta-copy em {
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
 }
 
 
@@ -5854,6 +5889,7 @@ a.desk-pinterest-profile-home-link:hover {
 .desk-gallery-video__body span,
 .desk-gallery-video__body em {
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5861,6 +5897,7 @@ a.desk-pinterest-profile-home-link:hover {
 .desk-gallery-video__body strong {
   color: var(--desk-ink);
   font-size: var(--desk-font-size-label);
+  font-weight: var(--desk-font-weight-medium);
   line-height: 1.25;
 }
 
@@ -5868,8 +5905,9 @@ a.desk-pinterest-profile-home-link:hover {
 .desk-gallery-video__body em {
   color: var(--desk-muted);
   font-size: var(--desk-font-size-micro);
-  font-style: normal;
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
 }
 
 
@@ -6074,8 +6112,9 @@ a.desk-pinterest-profile-home-link:hover {
   display: -webkit-box;
   min-width: 0;
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-display);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
   line-height: 1.02;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -6087,8 +6126,11 @@ a.desk-pinterest-profile-home-link:hover {
   min-width: 0;
   overflow: hidden;
   color: #9aa3b3;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6397,20 +6439,23 @@ button.desk-gallery-file__preview {
 .desk-gallery-file__body span,
 .desk-gallery-file__body em {
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .desk-gallery-file__body strong {
   font-size: var(--desk-font-size-label);
+  font-weight: var(--desk-font-weight-medium);
   line-height: 1.25;
 }
 
 .desk-gallery-file__body span,
 .desk-gallery-file__body em {
   font-size: var(--desk-font-size-micro);
-  font-style: normal;
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
 }
 
 
@@ -6494,7 +6539,7 @@ button.desk-gallery-file__preview {
 
 .desk-file-preview-modal__info p {
   margin: 0;
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
 }
 
 .desk-file-preview-modal__info h2 {
@@ -6502,7 +6547,11 @@ button.desk-gallery-file__preview {
   margin: 0;
   padding-right: 42px;
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-panel-title);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
+  line-height: 1.15;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6512,7 +6561,10 @@ button.desk-gallery-file__preview {
   min-width: 0;
   padding: 7px 8px;
   overflow: hidden;
-  font-weight: var(--desk-font-weight-semibold);
+  font-family: var(--desk-font-family-serif);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
   border-radius: 8px;
@@ -6520,7 +6572,10 @@ button.desk-gallery-file__preview {
 
 .desk-file-preview-modal__meta b {
   display: block;
+  font-family: var(--desk-font-family-sans);
   font-size: var(--desk-font-size-micro);
+  font-style: normal;
+  font-weight: var(--desk-font-weight-medium);
 }
 
 .desk-file-preview-modal__info section {
@@ -6562,15 +6617,17 @@ button.desk-gallery-file__preview {
 
 .desk-file-preview-modal__layer-copy strong {
   color: var(--desk-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-caption);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
 }
 
 .desk-file-preview-modal__layer-copy em {
   color: var(--desk-muted);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-style: normal;
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
 }
 
 
@@ -6786,8 +6843,11 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
   overflow: hidden;
   padding: 2px 6px;
   color: rgba(8, 79, 189, 0.84);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
   text-overflow: ellipsis;
   white-space: nowrap;
   background: rgba(8, 79, 189, 0.1);
@@ -6799,8 +6859,10 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
   height: 24px;
   padding: 0 8px;
   color: var(--desk-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.04em;
   background: rgba(255, 255, 255, 0.56);
   border: 1px solid rgba(255, 255, 255, 0.6);
   border-radius: 8px;
@@ -6846,7 +6908,10 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-set-detail__title strong {
   overflow: hidden;
   color: var(--desk-ink);
-  font-size: var(--desk-font-size-body-strong);
+  font-family: var(--desk-font-family-serif);
+  font-size: var(--desk-font-size-section-title);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6854,8 +6919,12 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 
 .desk-gallery-set-detail__title > span {
   color: var(--desk-muted);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
 }
 
 
@@ -6864,8 +6933,11 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
   overflow: hidden;
   padding: 2px 6px;
   color: rgba(8, 79, 189, 0.82);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
   text-overflow: ellipsis;
   white-space: nowrap;
   background: rgba(8, 79, 189, 0.1);
@@ -6877,8 +6949,10 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
   height: 26px;
   padding: 0 8px;
   color: var(--desk-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.04em;
   background: rgba(255, 255, 255, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.62);
   border-radius: 8px;
@@ -6956,6 +7030,7 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-set-asset__meta strong,
 .desk-gallery-set-asset__meta span {
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -6963,13 +7038,16 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-set-asset__meta strong {
   color: var(--desk-ink);
   font-size: var(--desk-font-size-micro);
+  font-weight: var(--desk-font-weight-medium);
   line-height: 1.25;
 }
 
 .desk-gallery-set-asset__meta span {
   color: var(--desk-muted);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
 }
 
 
@@ -7007,7 +7085,8 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-inspector__head {
   justify-content: space-between;
   font-size: var(--desk-font-size-caption);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.04em;
 }
 
 .desk-gallery-inspector__head strong {
@@ -7081,6 +7160,7 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
   min-height: 112px;
   padding: 14px;
   font-size: var(--desk-font-size-caption);
+  letter-spacing: 0.04em;
   text-align: center;
   border: 1px solid rgba(255, 255, 255, 0.44);
   border-radius: 12px;
@@ -7266,9 +7346,10 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-preview__section h2 {
   overflow: hidden;
   margin: 0;
-  font-size: var(--desk-font-size-micro);
+  font-family: var(--desk-font-family-serif);
+  font-size: var(--desk-font-size-body);
   font-weight: var(--desk-font-weight-medium);
-  line-height: 1.4;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -7296,8 +7377,11 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-preview__meta-row strong {
   overflow: hidden;
   color: rgba(248, 250, 252, 0.9);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
+  font-style: italic;
   font-weight: var(--desk-font-weight-regular);
+  font-variant-numeric: tabular-nums;
   line-height: 1.35;
   text-align: right;
   text-overflow: ellipsis;
@@ -7309,8 +7393,10 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-lineage-group > strong,
 .desk-gallery-lineage-empty {
   color: rgba(241, 245, 249, 0.66);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-medium);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
   line-height: 1.35;
 }
 
@@ -7345,9 +7431,10 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
 .desk-gallery-lineage-chip em {
   overflow: hidden;
   color: inherit;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-style: normal;
-  font-weight: var(--desk-font-weight-medium);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -8330,27 +8417,27 @@ body.desk-app[data-theme="dark"] .desk-file-preview-modal__actions #deskFilePrev
   background: transparent;
 }
 
-@supports (backdrop-filter: blur(24px)) {
+@supports (backdrop-filter: blur(14px)) {
   .desk-rail,
   .desk-history,
   .desk-zoom-controls {
-    backdrop-filter: blur(22px) saturate(1.35);
+    backdrop-filter: blur(14px) saturate(1.3);
   }
 }
 
 
 
 
-@supports (backdrop-filter: blur(24px)) {
+@supports (backdrop-filter: blur(14px)) {
   .desk-history {
-    backdrop-filter: blur(22px) saturate(1.28);
+    backdrop-filter: blur(14px) saturate(1.24);
   }
 }
 
 
-@supports (backdrop-filter: blur(24px)) {
+@supports (backdrop-filter: blur(14px)) {
   .desk-node-palette {
-    backdrop-filter: blur(22px) saturate(1.35);
+    backdrop-filter: blur(14px) saturate(1.3);
   }
 }
 
@@ -9324,8 +9411,8 @@ body.desk-app[data-theme="dark"] .desk-zoom-controls {
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     inset 0 -1px 0 rgba(0, 0, 0, 0.42),
     0 24px 56px rgba(0, 0, 0, 0.32);
-  -webkit-backdrop-filter: blur(22px) saturate(1.08);
-  backdrop-filter: blur(22px) saturate(1.08);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  backdrop-filter: blur(14px) saturate(1.08);
 }
 
 body.desk-app[data-theme="dark"] .desk-rail__item {
@@ -9547,8 +9634,8 @@ body.desk-app[data-theme="dark"] .desk-titlebar::before {
     inset 0 0 0 1px rgba(255, 255, 255, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
     inset 0 -1px 0 rgba(0, 0, 0, 0.38);
-  -webkit-backdrop-filter: blur(22px) saturate(1.08);
-  backdrop-filter: blur(22px) saturate(1.08);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  backdrop-filter: blur(14px) saturate(1.08);
 }
 
 body.desk-app[data-theme="dark"] .desk-workflow-dock-panel {
@@ -9579,8 +9666,8 @@ body.desk-app[data-theme="dark"] .desk-bottombar {
     inset 0 0 0 1px rgba(255, 255, 255, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
     inset 0 -1px 0 rgba(0, 0, 0, 0.42);
-  -webkit-backdrop-filter: blur(22px) saturate(1.08);
-  backdrop-filter: blur(22px) saturate(1.08);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  backdrop-filter: blur(14px) saturate(1.08);
 }
 
 body.desk-app[data-theme="dark"] .desk-theme-toggle,
@@ -11748,9 +11835,11 @@ body.desk-app:not([data-theme="dark"]) .desk-gallery-preview__more-toggle:disabl
 
 .desk-pinterest-analysis-modal__identity h2 {
   margin: 0;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-section-title);
-  font-weight: var(--desk-font-weight-semibold);
-  line-height: 1.05;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
+  line-height: 1.15;
 }
 
 
@@ -11791,13 +11880,16 @@ body.desk-app:not([data-theme="dark"]) .desk-gallery-preview__more-toggle:disabl
 }
 
 .desk-pinterest-analysis-modal__source strong {
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-caption);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
 }
 
 .desk-pinterest-analysis-modal__source span {
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
 }
 
 
@@ -11975,9 +12067,11 @@ body.desk-app[data-theme="dark"] .desk-pinterest-analysis-modal__footer button.i
 
 .desk-pinterest-split-modal__identity h2 {
   margin: 0;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-section-title);
-  font-weight: var(--desk-font-weight-semibold);
-  line-height: 1.05;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.03em;
+  line-height: 1.15;
 }
 
 
@@ -12018,13 +12112,16 @@ body.desk-app[data-theme="dark"] .desk-pinterest-analysis-modal__footer button.i
 }
 
 .desk-pinterest-split-modal__source strong {
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-caption);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
 }
 
 .desk-pinterest-split-modal__source span {
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
+  font-style: italic;
+  font-weight: var(--desk-font-weight-regular);
 }
 
 

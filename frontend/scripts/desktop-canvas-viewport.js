@@ -85,7 +85,7 @@
         els.deskCanvasWorld.style.transform = `translate3d(${canvas.x}px, ${canvas.y}px, 0) scale(${canvas.scale})`;
       }
       if (options.transformOnly) {
-        if (getSelectedNodeIds().length >= 2) updateSelectionToolbar();
+        if (getSelectedNodeIds().length >= 2) updateSelectionToolbar({ positionOnly: true, reuseBounds: true });
         return;
       }
       positionEdgeMenu();

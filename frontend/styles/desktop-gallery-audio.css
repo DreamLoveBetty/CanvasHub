@@ -152,9 +152,11 @@ body.desk-app[data-theme="dark"] .desk-gallery-audio {
   min-width: 0;
   overflow: hidden;
   color: var(--desk-gallery-muted-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
-  font-weight: var(--desk-font-weight-semibold);
-  letter-spacing: 0.08em;
+  font-style: italic;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.1em;
   text-overflow: ellipsis;
   text-transform: uppercase;
   white-space: nowrap;
@@ -182,8 +184,10 @@ body.desk-app[data-theme="dark"] .desk-gallery-audio {
 .desk-app .desk-gallery-audio__title {
   margin-top: 2px;
   overflow: hidden;
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-section-title);
-  font-weight: var(--desk-font-weight-semibold);
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.02em;
   line-height: var(--desk-line-height-tight);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -193,7 +197,10 @@ body.desk-app[data-theme="dark"] .desk-gallery-audio {
   margin-top: 2px;
   overflow: hidden;
   color: var(--desk-gallery-muted-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
+  font-style: italic;
+  letter-spacing: 0.02em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -229,7 +236,9 @@ body.desk-app[data-theme="dark"] .desk-gallery-audio {
   justify-content: space-between;
   margin-top: 3px;
   color: var(--desk-gallery-muted-ink);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-micro);
+  font-style: italic;
   font-variant-numeric: tabular-nums;
 }
 

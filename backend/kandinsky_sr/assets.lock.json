@@ -1,37 +1,49 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "source": {
-    "repo": "kandinskylab/kandinsky-image-sr",
-    "revision": "6c2405796cf7576b0cffff27acd103d667b91ca8",
+    "repo": "vanch007/mlx-kandinsky-imagesr-2",
+    "revision": "6ff513b6c6193f9bc216d55ff8536a2199131146",
     "license": "MIT",
     "files": {
       "LICENSE": {
-        "size": 1069,
-        "sha256": "a899e75d557c2ac94c999268539fffc736499a19ad4fd89a2bbba4dfee5a8b2b"
+        "size": 1156,
+        "sha256": "9cba13a865dbbc2526e34ec7e32ff2a0657dc8390d38d8140eeddc7a500bedd8"
       },
-      "src/kandinsky_image_sr/__init__.py": {
-        "size": 868,
-        "sha256": "5e4e479e1aab951e48156cbc2c332008e9043d3fb1c54a7ba2acb50065d68a3f"
+      "src/mlx_kandinsky_imagesr/__init__.py": {
+        "size": 794,
+        "sha256": "84285dd21bae644979427e76daf5e6024da8d30f347affbb7556eac67b0f9610"
       },
-      "src/kandinsky_image_sr/attention.py": {
-        "size": 2195,
-        "sha256": "e6d53920d73054cc0a7a1478e20f77982128e5cc9b5871cb12f1f2f5a1f8de7c"
+      "src/mlx_kandinsky_imagesr/cli.py": {
+        "size": 3679,
+        "sha256": "3ce82140316d7bd5a4ce517b7297cc53bd709279818209a09bdf1b0f36f1b6da"
       },
-      "src/kandinsky_image_sr/baked_transformer.py": {
-        "size": 7690,
-        "sha256": "dfc41eceb26ed1ff2b99d2c12b75fb3367abf01d142dcb27ad5992a0a6ee1032"
+      "src/mlx_kandinsky_imagesr/config.py": {
+        "size": 6474,
+        "sha256": "99fbea2d4435c9c0a36c24c15ad2ed42738d4c6f2d030a4afc17c4f7d10db042"
       },
-      "src/kandinsky_image_sr/image_processor.py": {
-        "size": 3153,
-        "sha256": "6a1ea6d61900dcb78eeb6b71ab008ae15d478193a51386d15f5492a7cd1d3308"
+      "src/mlx_kandinsky_imagesr/image_processor.py": {
+        "size": 4137,
+        "sha256": "981e3770a60e46a6cdf864e0239cc8ab68f1a96b48bc47efeb132efc4ebd6e03"
       },
-      "src/kandinsky_image_sr/pipeline.py": {
-        "size": 13511,
-        "sha256": "b7f9dd66a817da057b585ac951868cf86606c426bf4f7e92735abecf5e85b227"
+      "src/mlx_kandinsky_imagesr/pipeline.py": {
+        "size": 10058,
+        "sha256": "40ad0e5d716dae42ac3e364a1828aa5d5321f54060dcd230cb950b040328604c"
       },
-      "src/kandinsky_image_sr/tiling.py": {
-        "size": 1347,
-        "sha256": "e98523b79175789b692d70993fd92a501ee55a3cee887540b2e1fd31d54f3e32"
+      "src/mlx_kandinsky_imagesr/tiling.py": {
+        "size": 2085,
+        "sha256": "ad97d68e696bb5f3ceacd2eb7df538aa2eff94d9d3c0645ca583a9ebd947ef15"
+      },
+      "src/mlx_kandinsky_imagesr/transformer.py": {
+        "size": 21777,
+        "sha256": "4ebbbf8c7f38ba1a02de358bdd51be1b09884441da6c57d83815544b1882d7f0"
+      },
+      "src/mlx_kandinsky_imagesr/vae.py": {
+        "size": 10144,
+        "sha256": "ee627de2876dceec0b85146b3642701f8b784017a737b96780ee9fc243afb665"
+      },
+      "src/mlx_kandinsky_imagesr/weights.py": {
+        "size": 9923,
+        "sha256": "7ffa13e502a55828650003d0c32394fa07700bf44c30c2b54ee9161c60192b0e"
       }
     }
   },

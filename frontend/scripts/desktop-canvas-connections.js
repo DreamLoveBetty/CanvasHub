@@ -180,7 +180,10 @@
       const connectionSourceId = contextMenuConnectionSourceIdRef.current;
       hideContextMenu({ updateLinks: false });
       const nodeId = addNodeFromMenu(button.dataset.addNode || 'input', worldPoint);
-      if (connectionSourceId) connectNodes(connectionSourceId, nodeId);
+      if (connectionSourceId) {
+        domainConnections?.beforeConnectCreated?.(connectionSourceId, nodeId);
+        connectNodes(connectionSourceId, nodeId);
+      }
     });
     contextMenuElRef.current.addEventListener('keydown', event => {
       if (event.key === 'Escape') {
@@ -686,6 +689,45 @@
       paths.forEach(path => { if (path.getAttribute('d') !== d) path.setAttribute('d', d); });
     });
     document.querySelector('.desk-link-layer [data-port-plates]')?.setAttribute('d', graphite.plates);
+    return true;
+  }
+
+    function hasIndexedEdgeVisuals() {
+    const edges = DesktopState.state.canvas.edges || [];
+    return edgeVisuals.size === edges.length;
+  }
+
+    function refreshNodesConnectionGeometry(nodeIds) {
+    const ids = Array.isArray(nodeIds) ? nodeIds : Array.from(nodeIds || []);
+    if (!ids.length) return true;
+    const records = new Set();
+    ids.forEach(nodeId => {
+      (nodeEdgeVisuals.get(nodeId) || []).forEach(record => records.add(record));
+    });
+    if (!records.size) return true;
+    if (isGraphite() && refreshGraphiteGeometry()) return true;
+    const geometries = new Map();
+    const geometry = id => {
+      if (!geometries.has(id)) geometries.set(id, getNodeGeometry(id));
+      return geometries.get(id);
+    };
+    records.forEach(({ edge, paths }) => {
+      if (!paths.some(path => path.isConnected)) return;
+      const sides = resolveConnectionSides(edge.from, edge.to);
+      const a = geometry(edge.from);
+      const b = geometry(edge.to);
+      const from = sides.fromSide === 'right'
+        ? { x: a.x + a.width, y: a.centerY }
+        : getAnchor(edge.from, sides.fromSide);
+      const to = sides.toSide === 'left'
+        ? { x: b.x, y: b.centerY }
+        : getAnchor(edge.to, sides.toSide);
+      const d = makeConnectionPath(from, to, sides.fromSide, sides.toSide, {
+        fromGeometry: a,
+        toGeometry: b
+      });
+      paths.forEach(path => { if (path.getAttribute('d') !== d) path.setAttribute('d', d); });
+    });
     return true;
   }
 
@@ -1328,7 +1370,9 @@
       openEdgeMenu,
       getNodeGeometry,
       getEdgeVisualPath,
+      hasIndexedEdgeVisuals,
       refreshNodeConnectionGeometry,
+      refreshNodesConnectionGeometry,
       getAnchor,
       resolveConnectionSides,
       updateSettledConnectionPorts,
@@ -1365,6 +1409,7 @@
       targets[type] = [...new Set([...(targets[type] || []), ...values])];
     }));
     return { targets, policy: (...args) => domains.map(d => d.policy(...args)).find(Boolean),
+      beforeConnectCreated: (...args) => domains.forEach(d => d.beforeConnectCreated?.(...args)),
       changed: (...args) => domains.forEach(d => d.changed(...args)),
       removed: (...args) => domains.forEach(d => d.removed(...args)) };
   }

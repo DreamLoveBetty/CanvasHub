@@ -71,8 +71,7 @@ class Runtime:
 
     @property
     def python(self) -> Optional[Path]:
-        value = environment.read_receipt(self.root).get("python")
-        return Path(value) if isinstance(value, str) and Path(value).is_absolute() else None
+        return environment.shared_python(environment.read_receipt(self.root), components=self.root.parent)
 
     def model_dir(self) -> Path:
         return environment.resolve_model_dir(self.root)
@@ -93,10 +92,8 @@ class Runtime:
             {
                 "PYTHONPATH": pythonpath,
                 "HF_HUB_OFFLINE": "1",
-                "TRANSFORMERS_OFFLINE": "1",
                 "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1",
                 "HF_HOME": str(self.root / "cache"),
-                "TOKENIZERS_PARALLELISM": "false",
                 "PYTHONUNBUFFERED": "1",
                 "CANVASHUB_IMAGE_PARENT_PID": str(os.getpid()),
             }
@@ -121,7 +118,7 @@ class Runtime:
 
         python = self.python
         if python is None or not python.is_file():
-            raise KandinskySrError("Kandinsky SR 隔离环境丢失，请重新准备")
+            raise KandinskySrError("Kandinsky SR 共享 Python 环境丢失，请重新准备")
         model_dir = self.model_dir()
         if not model_dir.is_dir():
             raise KandinskySrError("Kandinsky SR 模型目录不存在，请先在设置中心准备")

@@ -215,6 +215,7 @@
     if (!id) return null;
     clean.id = id;
     window.DesktopLocalExtensions?.migrateNode?.(clean);
+    easycolabH3Definition?.migrateNode?.(clean);
     // MiniMax H3 left the canvas; without this the unknown type would become an image model node.
     if (clean.type === RETIRED_VIDEO_NODE_TYPE || clean.type === RETIRED_PE_NODE_TYPE) return null;
     clean.type = normalizeNodeMenuType(clean.type || (id === 'input' ? 'input' : 'image'));
@@ -305,7 +306,10 @@
     if (clean.type === 'audio') audioNodeDefinition.normalizeState(clean);
     window.DesktopLocalExtensions?.normalizeNode?.(clean);
     if (cyimgDefinition?.TYPES.includes(clean.type)) cyimgDefinition.normalize(clean);
-    if (easycolabH3Definition?.TYPES.includes(clean.type)) easycolabH3Definition.normalize(clean);
+    if (easycolabH3Definition?.isType?.(clean.type) || easycolabH3Definition?.TYPES.includes(clean.type)) {
+      easycolabH3Definition.normalize(clean);
+      delete clean._autoFollowLoaded;
+    }
     if (clean.type === krea2Definition?.TYPE) krea2Definition.normalize(clean);
     if (clean.type === krea2ControlDefinition?.TYPE) krea2ControlDefinition.normalize(clean);
     if (clean.type === qwen21Definition?.TYPE) qwen21Definition.normalize(clean);

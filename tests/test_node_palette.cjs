@@ -71,15 +71,15 @@ test('all registered nodes appear once in five semantic groups', () => {
   const before = JSON.stringify(h.catalog);
   h.api.renderNodePaletteItems();
   const expected = {
-    image: ['image', 'input', 'krea2', 'krea2_control', 'qwen21', 'moss', 'cyimg_image', 'easycolab_h3_image', 'pose'],
-    video: ['video', 'cyimg_video', 'easycolab_h3_video', 'video_control', 'video_understand', 'video_compose'],
+    image: ['image', 'input', 'krea2', 'krea2_control', 'qwen21', 'moss', 'cyimg_image', 'pose'],
+    video: ['video', 'cyimg_video', 'video_control', 'video_understand', 'video_compose'],
     audio: ['audio', 'music_generate', 'music_transcribe', 'music_abc', 'music_score', 'music_compare'],
     enhance: ['upscale', 'kandinsky_sr'],
-    general: ['text', 'comfy', 'file_output', 'layout']
+    general: ['text', 'comfy', 'easycolab_h3', 'file_output', 'layout']
   };
   assert.deepEqual(Object.fromEntries(h.palette.groups.map(g => [g.dataset.nodeMenuGroup, g.types])), expected);
   const types = h.palette.buttons.map(b => b.type);
-  assert.equal(types.length, 27);
+  assert.equal(types.length, 26);
   assert.equal(new Set(types).size, types.length);
   assert.deepEqual(types.sort(), Array.from(h.catalog, item => item.type).sort());
   assert.equal(JSON.stringify(h.catalog), before, 'catalog/model objects must not be mutated');

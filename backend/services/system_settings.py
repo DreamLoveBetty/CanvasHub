@@ -20,6 +20,7 @@ def _collect_system_diagnostics(
     get_comfy_config,
     get_cyimg_config,
     get_database_path,
+    get_colab_runtime_config=lambda: {},
     get_easycolab_config=lambda: {},
     get_gpt_provider_auth_status,
     get_managed_codex_oauth_status,
@@ -43,6 +44,7 @@ def _collect_system_diagnostics(
     third_party_cfg = get_third_party_image_config()
     cyimg_cfg = get_cyimg_config()
     easycolab_cfg = get_easycolab_config() or {}
+    colab_cfg = get_colab_runtime_config() or {}
     managed_codex_cfg = get_managed_codex_oauth_status()
     comfy_cfg = get_comfy_config()
 
@@ -101,6 +103,17 @@ def _collect_system_diagnostics(
             "session_detected": bool(easycolab_cfg.get("session_detected")),
             "auto_load_model": bool(easycolab_cfg.get("auto_load_model", True)),
             "task_timeout_seconds": easycolab_cfg.get("task_timeout_seconds", 3600),
+            "connection_source": str(easycolab_cfg.get("connection_source") or ""),
+            "managed_connected": bool(easycolab_cfg.get("managed_connected")),
+            "managed_account": str(easycolab_cfg.get("managed_account") or ""),
+            "managed_gpu": str(easycolab_cfg.get("managed_gpu") or ""),
+        },
+        "colab": {
+            "default_gpu": str(colab_cfg.get("default_gpu") or "G4"),
+            "idle_timeout_minutes": int(colab_cfg.get("idle_timeout_minutes", 20)),
+            "persistent_wake": bool(colab_cfg.get("persistent_wake", True)),
+            "race_accounts": bool(colab_cfg.get("race_accounts", False)),
+            "server_bundle_dir": str(colab_cfg.get("server_bundle_dir") or ""),
         },
         "comfy": {
             "base_url": comfy_cfg.get("base_url", ""),
@@ -171,6 +184,7 @@ def _collect_system_settings(
     get_comfy_config,
     get_cyimg_config,
     get_database_path,
+    get_colab_runtime_config=lambda: {},
     get_easycolab_config=lambda: {},
     get_gpt_provider_config,
     get_managed_codex_oauth_public_config,
@@ -201,6 +215,7 @@ def _collect_system_settings(
     third_party_cfg = get_third_party_image_config()
     cyimg_cfg = get_cyimg_config()
     easycolab_cfg = get_easycolab_config() or {}
+    colab_cfg = get_colab_runtime_config() or {}
     proxy_cfg = get_proxy_config()
     prompt_source_proxy_cfg = get_proxy_config("prompt_source")
     comfy_cfg = get_comfy_config()
@@ -264,6 +279,17 @@ def _collect_system_settings(
                 "use_local_session": bool(easycolab_cfg.get("use_local_session", True)),
                 "auto_load_model": bool(easycolab_cfg.get("auto_load_model", True)),
                 "task_timeout_seconds": easycolab_cfg.get("task_timeout_seconds", 3600),
+                "connection_source": str(easycolab_cfg.get("connection_source") or ""),
+                "managed_connected": bool(easycolab_cfg.get("managed_connected")),
+                "managed_account": str(easycolab_cfg.get("managed_account") or ""),
+                "managed_gpu": str(easycolab_cfg.get("managed_gpu") or ""),
+            },
+            "colab": {
+                "default_gpu": str(colab_cfg.get("default_gpu") or "G4"),
+                "idle_timeout_minutes": int(colab_cfg.get("idle_timeout_minutes", 20)),
+                "persistent_wake": bool(colab_cfg.get("persistent_wake", True)),
+                "race_accounts": bool(colab_cfg.get("race_accounts", False)),
+                "server_bundle_dir": str(colab_cfg.get("server_bundle_dir") or ""),
             },
             "comfy": {
                 "base_url": comfy_cfg.get("base_url", ""),
@@ -497,6 +523,25 @@ def _sanitize_system_settings_patch(
             pass
     if easycolab_data:
         settings["easycolab"] = easycolab
+
+    colab = _settings_dict(settings.get("colab")).copy()
+    colab_data = _settings_dict(data.get("colab"))
+    if "default_gpu" in colab_data:
+        gpu = _clean_text(colab_data.get("default_gpu"), max_len=16).upper()
+        if gpu in {"G4", "H100", "A100", "L4", "T4"}:
+            colab["default_gpu"] = gpu
+    if "idle_timeout_minutes" in colab_data:
+        try:
+            colab["idle_timeout_minutes"] = max(0, min(720, int(colab_data["idle_timeout_minutes"])))
+        except (TypeError, ValueError):
+            pass
+    if "persistent_wake" in colab_data:
+        colab["persistent_wake"] = _coerce_bool(colab_data["persistent_wake"], True)
+    if "race_accounts" in colab_data:
+        colab["race_accounts"] = _coerce_bool(colab_data["race_accounts"], False)
+    _patch_text(colab, colab_data, "server_bundle_dir", max_len=2048)
+    if colab_data:
+        settings["colab"] = colab
 
     comfy = _settings_dict(settings.get("comfy")).copy()
     comfy_data = _settings_dict(data.get("comfy"))

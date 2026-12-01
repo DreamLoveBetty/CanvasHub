@@ -1325,6 +1325,35 @@
     return requireApi().json(`/api/prompt-sources/runs/${encodeURIComponent(runId)}`);
   }
 
+  function getMioArchiveLibrary() {
+    return requireApi().json('/api/mio-archive/library');
+  }
+
+  function checkMioArchiveUpdates() {
+    return requireApi().json('/api/mio-archive/check-updates');
+  }
+
+  function startMioArchiveSync(options = {}) {
+    return requireApi().json('/api/mio-archive/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ force: Boolean(options.force) })
+    });
+  }
+
+  function stopMioArchiveSync(runId = '') {
+    return requireApi().json('/api/mio-archive/stop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ run_id: runId })
+    });
+  }
+
+  function getMioArchiveSyncRun(runId) {
+    if (!runId) return Promise.reject(new Error('缺少同步任务 ID'));
+    return requireApi().json(`/api/mio-archive/runs/${encodeURIComponent(runId)}`);
+  }
+
   function cleanupAssetHealth() {
     return requireApi().json('/api/assets/health/cleanup', {
       method: 'POST',
@@ -1619,6 +1648,11 @@
     syncPromptSource,
     stopPromptSourceSync,
     getPromptSourceRun,
+    getMioArchiveLibrary,
+    checkMioArchiveUpdates,
+    startMioArchiveSync,
+    stopMioArchiveSync,
+    getMioArchiveSyncRun,
     cleanupAssetHealth,
     undoAssetDelete,
     listAssetSets,

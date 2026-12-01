@@ -29,11 +29,18 @@
 
   const FALLBACK_IMAGE_SIZES = [
     { value: '2048x2048', label: '2048×2048 · 1:1 4MP 超清推荐', width: 2048, height: 2048 },
-    { value: '4096x4096', label: '4096×4096 · 1:1 16MP 原生 4K', width: 4096, height: 4096 },
-    { value: '5472x3072', label: '5472×3072 · 16:9 16MP 电影 4K', width: 5472, height: 3072 },
-    { value: '3072x5472', label: '3072×5472 · 9:16 16MP 竖版 4K', width: 3072, height: 5472 },
-    { value: '4736x3552', label: '4736×3552 · 4:3 16MP 商业 4K', width: 4736, height: 3552 },
-    { value: '3552x4736', label: '3552×4736 · 3:4 16MP 人像 4K', width: 3552, height: 4736 },
+    { value: '2176x3840', label: '2176×3840 · 9:16 8MP 竖版超清 (推荐高速)', width: 2176, height: 3840 },
+    { value: '3840x2176', label: '3840×2176 · 16:9 8MP 横版超清 (推荐高速)', width: 3840, height: 2176 },
+    { value: '2496x3328', label: '2496×3328 · 3:4 8MP 人像超清 (推荐高速)', width: 2496, height: 3328 },
+    { value: '3328x2496', label: '3328×2496 · 4:3 8MP 商业超清 (推荐高速)', width: 3328, height: 2496 },
+    { value: '2880x2880', label: '2880×2880 · 1:1 8MP 方形超清 (推荐高速)', width: 2880, height: 2880 },
+    { value: '1536x2720', label: '1536×2720 · 9:16 4MP 竖版快速', width: 1536, height: 2720 },
+    { value: '2720x1536', label: '2720×1536 · 16:9 4MP 横版快速', width: 2720, height: 1536 },
+    { value: '4096x4096', label: '4096×4096 · 1:1 16MP 原生 4K (耗时较长)', width: 4096, height: 4096 },
+    { value: '5472x3072', label: '5472×3072 · 16:9 16MP 电影 4K (耗时较长)', width: 5472, height: 3072 },
+    { value: '3072x5472', label: '3072×5472 · 9:16 16MP 竖版 4K (耗时较长)', width: 3072, height: 5472 },
+    { value: '4736x3552', label: '4736×3552 · 4:3 16MP 商业 4K (耗时较长)', width: 4736, height: 3552 },
+    { value: '3552x4736', label: '3552×4736 · 3:4 16MP 人像 4K (耗时较长)', width: 3552, height: 4736 },
     { value: '1344x768', label: '1344×768 · 16:9 快速预览', width: 1344, height: 768 },
     { value: '1024x1024', label: '1024×1024 · 1:1 快速预览', width: 1024, height: 1024 }
   ];
@@ -86,6 +93,27 @@
         frame_presets: FALLBACK_FRAME_PRESETS
       },
       {
+        id: 'minimax_h3_triprism',
+        kind: 'video',
+        label: 'TriPRISM (H3 三融合 · BF16 · 8 步)',
+        short_label: 'TriPRISM',
+        default_mode: 't2va',
+        modes: [
+          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, requires_media: false },
+          { id: 'multiref', label: '多图 + 声纹参考', max_images: 9, max_audios: 1, requires_media: true },
+          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, requires_media: true }
+        ],
+        defaults: { width: 1056, height: 608, num_frames: 124, num_inference_steps: 8, fps: 24, ref_image_size: 'match', seed: -1, batch_count: 1 },
+        steps_range: { min: 4, max: 20, step: 1, fixed: false },
+        supports_audio_ref: true,
+        supports_ref_image_size: true,
+        supports_corrector: false,
+        supports_negative: true,
+        supports_soundscape: true,
+        size_presets: FALLBACK_VIDEO_SIZES,
+        frame_presets: FALLBACK_FRAME_PRESETS
+      },
+      {
         id: 'minimax_h3',
         kind: 'video',
         label: 'MiniMax-H3 (33B BF16 原生)',
@@ -110,12 +138,12 @@
       {
         id: 'minimax_h3_image',
         kind: 'image',
-        label: 'MiniMax-H3-Image (33B · 4K)',
+        label: 'MiniMax-H3-Image (Pruned BF16 · 无限制 4K)',
         short_label: 'H3-Image 4K',
         default_mode: 't2i',
         modes: [
           { id: 't2i', label: '6 步原生 4K 文生图', max_images: 0, max_audios: 0, requires_media: false },
-          { id: 'i2i_edit', label: '多参考图指令修图', max_images: 2, max_audios: 0, requires_media: true }
+          { id: 'i2i_edit', label: '多参考图指令修图', max_images: 9, max_audios: 0, requires_media: true }
         ],
         defaults: { width: 2048, height: 2048, num_inference_steps: 6, seed: -1, batch_count: 1 },
         steps_range: { min: 6, max: 6, step: 1, fixed: true },
@@ -146,6 +174,7 @@
     connectNodes,
     setImageFromResult,
     refreshVideoNode,
+    applyNodeLayout,
     updateLinkPath,
     saveState,
     reportStatus
@@ -154,8 +183,64 @@
     let catalog = null;
     let catalogPromise = null;
     let catalogError = '';
+    let wakePollTimer = null;
+    let prevWaking = false;
+    let prevModelWorking = false;
+    let activeModelOp = null;
+    let modelPollUntil = 0;
 
-    const catalogBuckets = () => catalog?.models || FALLBACK_MODELS;
+    function looksLikeError(text) {
+      return /(失败|出错|错误|异常|超时|不足|error|failed|exception|denied|rejected)/i.test(String(text || ''));
+    }
+
+    function modelDisplayLabel(id) {
+      if (!id) return '';
+      const found = allChoices().find(item => item.id === id);
+      return String(found?.short_label || found?.label || id);
+    }
+
+    function resolveModelOutcome(op, data) {
+      const gpu = data?.gpu || {};
+      const loadedIds = Array.isArray(data?.loaded_model_ids) ? data.loaded_model_ids : [];
+      const modelId = String(op?.modelId || gpu.active_model_id || '');
+      const label = op?.label || modelDisplayLabel(modelId) || '云端模型';
+      const ms = (modelId && data?.model_states?.[modelId]) || null;
+      const rawMsg = String(gpu.task_message || '').trim();
+
+      if (op?.type === 'load' || (!op?.type && modelId && loadedIds.includes(modelId))) {
+        if (modelId && loadedIds.includes(modelId)) {
+          const vramNote = gpu.vram_total_gb ? `（剩余显存 ${Number(gpu.vram_free_gb || 0).toFixed(1)} GB）` : '';
+          return { tone: 'success', text: `${label} 已加载到显存${vramNote}`, modelId };
+        }
+        const detail = rawMsg && !/^(就绪|加载中|正在)/i.test(rawMsg) ? rawMsg : '';
+        return { tone: 'error', text: detail || `${label} 加载显存失败`, modelId };
+      }
+
+      const dl = Number(ms?.downloaded_count || 0);
+      const total = Number(ms?.total_count || 0);
+      const allDl = Boolean(ms?.all_downloaded) || (total > 0 && dl >= total);
+      if (allDl && !looksLikeError(rawMsg)) {
+        return { tone: 'success', text: `${label} 权重已下载完成，可点击「加载模型」`, modelId };
+      }
+      const detail = rawMsg && !/^(就绪|下载中|正在)/i.test(rawMsg) ? rawMsg : '';
+      return { tone: 'error', text: detail || `${label} 权重下载未完成`, modelId };
+    }
+
+    const isColabNodeType = type => (M.isType ? M.isType(type) : M.TYPES.includes(type));
+    const choicesForCatalog = cat => {
+      const models = cat?.models;
+      if (models && typeof models === 'object' && (models.video?.length || models.image?.length)) {
+        return [...(models.video || []), ...(models.image || [])];
+      }
+      return allChoices();
+    };
+    const catalogBuckets = () => {
+      const models = catalog?.models;
+      if (models && typeof models === 'object' && (models.video?.length || models.image?.length)) {
+        return models;
+      }
+      return FALLBACK_MODELS;
+    };
     const allChoices = () => {
       const buckets = catalogBuckets();
       return [...(buckets.video || []), ...(buckets.image || [])];
@@ -167,6 +252,79 @@
       return M.modelKind ? M.modelKind(node) : (node.type === 'easycolab_h3_video' ? 'video' : 'image');
     };
     const live = s => sessions.get(s.id) === s && getNodeState(s.id) === s.node && getNodeElement(s.id) === s.el;
+
+    function applyModelDefaults(node, item) {
+      if (!node || !item) return;
+      node.modelId = item.id;
+      if (!node.parameters || typeof node.parameters !== 'object' || Array.isArray(node.parameters)) {
+        node.parameters = {};
+      }
+      const defaults = item.defaults || {};
+      node.parameters.task_mode = item.default_mode;
+      node.parameters.num_inference_steps = defaults.num_inference_steps;
+      node.parameters.width = defaults.width;
+      node.parameters.height = defaults.height;
+      node.parameters.custom_size = false;
+      if (defaults.fps !== undefined) node.parameters.fps = defaults.fps;
+      else delete node.parameters.fps;
+    }
+
+    function preferredLoadedModelId(cat) {
+      if (!cat?.connected) return '';
+      const validIds = new Set(choicesForCatalog(cat).map(item => item.id));
+      const loaded = Array.isArray(cat.loaded_model_ids)
+        ? cat.loaded_model_ids.filter(id => validIds.has(id))
+        : [];
+      if (!loaded.length) return '';
+      const activeId = String(cat.gpu?.active_model_id || '');
+      if (activeId && loaded.includes(activeId)) return activeId;
+      return loaded[0];
+    }
+
+    function maybeAutoFollowLoadedModel(s, cat) {
+      if (!s?.node?._autoFollowLoaded) return false;
+      delete s.node._autoFollowLoaded;
+      if (!cat?.connected) return false;
+      if (incoming(s, 'audio').length > 0) return false;
+      const loadedId = preferredLoadedModelId(cat);
+      if (!loadedId || loadedId === s.node.modelId) return false;
+      const item = choicesForCatalog(cat).find(choice => choice.id === loadedId);
+      if (!item) return false;
+      applyModelDefaults(s.node, item);
+      return true;
+    }
+
+    function beforeConnectCreated(fromId, toId) {
+      const src = getNodeState?.(fromId);
+      const s = sessions.get(toId);
+      const target = s?.node || getNodeState?.(toId);
+      if (src?.type !== 'audio' || !target || !isColabNodeType(target.type)) return;
+      delete target._autoFollowLoaded;
+      const cur = selected(target);
+      if (cur?.kind === 'video' && cur?.supports_audio_ref) {
+        if (cur.modes?.some(m => m.id === 'multiref') && target.parameters?.task_mode !== 'multiref') {
+          if (!target.parameters || typeof target.parameters !== 'object' || Array.isArray(target.parameters)) {
+            target.parameters = {};
+          }
+          target.parameters.task_mode = 'multiref';
+          if (s) renderCatalog(s);
+          saveState?.();
+        }
+        return;
+      }
+      const choices = choicesForCatalog(catalog);
+      const loadedIds = catalog?.connected && Array.isArray(catalog.loaded_model_ids) ? catalog.loaded_model_ids : [];
+      const chosen = choices.find(c => loadedIds.includes(c.id) && c.kind === 'video' && c.supports_audio_ref)
+        || choices.find(c => c.kind === 'video' && c.supports_audio_ref)
+        || choices.find(c => c.kind === 'video');
+      if (!chosen) return;
+      applyModelDefaults(target, chosen);
+      if (chosen.modes?.some(m => m.id === 'multiref')) {
+        target.parameters.task_mode = 'multiref';
+      }
+      if (s) renderCatalog(s);
+      saveState?.();
+    }
 
     function modeFor(node, item) {
       if (!item) return null;
@@ -325,8 +483,8 @@
       M.normalize(node);
       const item = selected(node);
       const video = activeKind(node) === 'video';
-      const title = video ? 'MiniMax H3 视频' : 'MiniMax H3 图像';
-      const sub = item?.short_label ? `EasyColab · ${item.short_label}` : 'EasyColab · MiniMax H3';
+      const title = video ? 'Colab · 视频生成' : 'Colab · 图像生成';
+      const sub = item?.short_label ? `Google Colab · ${item.short_label}` : 'Google Colab · 云端模型';
       return `<section class="desk-node desk-node--easycolab-h3 desk-node--${esc(node.type)} desk-glass" data-node-id="${esc(node.id)}" aria-label="${title}节点">
         <header class="desk-easycolab-h3__header" data-node-drag-handle>
           <span class="desk-easycolab-h3__icon" data-easycolab-h3-icon>${video ? M.ICON_VIDEO : M.ICON_IMAGE}</span>
@@ -337,19 +495,22 @@
         <button class="desk-port desk-port--in" data-port="in" data-node-id="${esc(node.id)}" aria-label="连接提示词与参考素材"></button>
         <button class="desk-port desk-port--out" data-port="out" data-node-id="${esc(node.id)}" aria-label="连接生成结果"></button>
         <div class="desk-easycolab-h3__body" data-node-drag-ignore>
-          <label class="desk-easycolab-h3__model"><span>EasyColab 模型</span><select class="desk-select" data-easycolab-h3-model>${modelOptions(node)}</select></label>
+          <label class="desk-easycolab-h3__model"><span>云端模型</span><select class="desk-select" data-easycolab-h3-model>${modelOptions(node)}</select></label>
           <div class="desk-easycolab-h3__slots" data-easycolab-h3-slots></div>
           <div class="desk-easycolab-h3__fields" data-easycolab-h3-fields>${fieldsHtml(node)}</div>
           <div class="desk-easycolab-h3__inputs" data-easycolab-h3-source-hint>连接文本节点作为主提示词，连接图片或音频节点作为参考</div>
           <footer class="desk-easycolab-h3__footer">
             <div>
-              <small data-easycolab-h3-runtime>等待检查 EasyColab 状态</small>
+              <small data-easycolab-h3-runtime>等待检查 Colab 状态</small>
               <div class="desk-easycolab-h3__toggles">
                 <label class="desk-easycolab-h3__telegram"><input type="checkbox" data-easycolab-h3-telegram ${node.telegramEnabled ? 'checked' : ''}>发送到 Telegram</label>
                 <label class="desk-easycolab-h3__telegram"><input type="checkbox" data-easycolab-h3-autosleep ${node.parameters?.auto_sleep ? 'checked' : ''}>完成后休眠省 CU</label>
               </div>
             </div>
             <div class="desk-easycolab-h3__actions">
+              <button type="button" class="desk-button" data-easycolab-h3-wake hidden>唤醒 GPU</button>
+              <button type="button" class="desk-button desk-button--danger" data-easycolab-h3-stop hidden>释放</button>
+              <button type="button" class="desk-button" data-easycolab-h3-download hidden>下载权重</button>
               <button type="button" class="desk-button" data-easycolab-h3-load hidden>加载模型</button>
               <button type="button" class="desk-generation-action desk-easycolab-h3__run" data-easycolab-h3-run title="开始生成" aria-label="开始生成"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13.5 2-9 12h6l-1 8 10-13h-7z"></path></svg><span class="desk-generation-action__label">开始生成</span></button>
               <button type="button" class="desk-button" data-easycolab-h3-resend hidden>补发</button>
@@ -359,7 +520,7 @@
         <div class="desk-progress-float desk-easycolab-h3__progress" data-easycolab-h3-progress hidden role="status">
           <div class="desk-progress-float__panel">
             <div class="desk-progress-float__bar"><span data-easycolab-h3-bar></span><strong class="desk-progress-float__percent" data-easycolab-h3-percent>处理中</strong></div>
-            <span data-easycolab-h3-stage>EasyColab H3 任务进行中</span>
+            <span data-easycolab-h3-stage>Colab 任务进行中</span>
           </div>
         </div>
       </section>`;
@@ -375,6 +536,11 @@
     function modelLoaded(item) {
       if (!item || !catalog?.connected) return false;
       return Array.isArray(catalog.loaded_model_ids) && catalog.loaded_model_ids.includes(item.id);
+    }
+
+    function modelStateFor(item) {
+      if (!item || !catalog?.connected) return null;
+      return catalog?.model_states?.[item.id] || null;
     }
 
     function renderSlots(s, item, mode) {
@@ -407,6 +573,10 @@
         const p2 = refs[1] ? esc(String(refs[1].name || '图片 2').slice(0, 18)) : '可选 · 连图片 2';
         chips.push(`<span class="desk-easycolab-h3__slot${refs[0] ? ' is-ready' : ' is-missing'}"><b>&lt;Picture 1&gt;</b><em>${p1}</em></span>`);
         chips.push(`<span class="desk-easycolab-h3__slot${refs[1] ? ' is-ready' : ''}"><b>&lt;Picture 2&gt;</b><em>${p2}</em></span>`);
+        if (refs.length > 2) {
+          const cap = mode.max_images || 9;
+          chips.push(`<span class="desk-easycolab-h3__slot is-ready"><b>更多参考 (${refs.length}/${cap})</b><em>&lt;Picture 3..${refs.length}&gt;</em></span>`);
+        }
       }
 
       if (item?.supports_negative && negTexts.length > 0) {
@@ -416,17 +586,42 @@
       container.innerHTML = chips.join('');
     }
 
+    function measureHeight(s) {
+      const header = s.el.querySelector('.desk-easycolab-h3__header');
+      const body = s.el.querySelector('.desk-easycolab-h3__body');
+      const prev = s.el.style.height;
+      s.el.style.height = 'auto';
+      const boxHeight = Math.round(s.el.offsetHeight || s.el.scrollHeight || 0);
+      const partsHeight = header && body
+        ? Math.ceil((header.offsetHeight || header.scrollHeight || 0) + (body.scrollHeight || body.offsetHeight || 0) + 34)
+        : 0;
+      const minH = activeKind(s.node) === 'video' ? 640 : 440;
+      const measured = Math.max(minH, boxHeight, partsHeight);
+      s.el.style.height = prev || `${measured}px`;
+      return measured;
+    }
+
+    function applyMeasuredHeight(s) {
+      if (!live(s)) return;
+      const measured = measureHeight(s);
+      if (measured > 200) {
+        s.el.style.height = `${measured}px`;
+        if (Math.abs((s.node.height || 0) - measured) > 2) {
+          s.node.height = measured;
+          updateLinkPath?.();
+          applyNodeLayout?.(s.id);
+        }
+      }
+    }
+
     function syncHeight(s) {
       if (!live(s)) return;
-      s.el.style.height = 'auto';
+      applyMeasuredHeight(s);
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => {
-          if (!live(s)) return;
-          const measured = Math.round(s.el.offsetHeight || 0);
-          if (measured > 200 && Math.abs((s.node.height || 0) - measured) > 4) {
-            s.node.height = measured;
-            updateLinkPath?.();
-          }
+        if (s.heightRaf) cancelAnimationFrame(s.heightRaf);
+        s.heightRaf = requestAnimationFrame(() => {
+          s.heightRaf = 0;
+          applyMeasuredHeight(s);
         });
       }
     }
@@ -444,14 +639,28 @@
       const titleEl = s.el.querySelector('[data-easycolab-h3-title]');
       const subtitleEl = s.el.querySelector('[data-easycolab-h3-subtitle]');
       if (iconEl) iconEl.innerHTML = video ? M.ICON_VIDEO : M.ICON_IMAGE;
-      if (titleEl) titleEl.textContent = video ? 'MiniMax H3 视频' : 'MiniMax H3 图像';
-      if (subtitleEl) subtitleEl.textContent = item?.short_label ? `EasyColab · ${item.short_label}` : 'EasyColab · MiniMax H3';
+      if (titleEl) titleEl.textContent = video ? 'Colab · 视频生成' : 'Colab · 图像生成';
+      if (subtitleEl) subtitleEl.textContent = item?.short_label ? `Google Colab · ${item.short_label}` : 'Google Colab · 云端模型';
 
       renderSlots(s, item, mode);
 
       const badge = s.el.querySelector('[data-easycolab-h3-status]');
+      const colab = catalog?.colab || null;
+      const colabWaking = Boolean(colab?.waking);
+      const modelState = modelStateFor(item);
+      const needsDownload = Boolean(
+        catalog?.connected && item && !loaded && modelState && (
+          modelState.cloud_registered === false || (Number(modelState.total_count || 0) > 0 && !modelState.all_downloaded)
+        )
+      );
+      const isDownloading = Boolean(catalog?.gpu?.is_downloading);
+      const isLoadingVram = Boolean(catalog?.gpu?.is_loading_vram);
+      const rawProg = Number(catalog?.gpu?.task_progress);
+      const taskPct = Number.isFinite(rawProg) && rawProg > 0
+        ? Math.min(99, Math.max(1, Math.round(rawProg * 100)))
+        : 0;
       const statusText = {
-        idle: loaded ? '已就绪' : (catalog?.connected ? '待加载' : '待连接'),
+        idle: loaded ? '已就绪' : (catalog?.connected ? (needsDownload ? '待下载' : '待加载') : '待连接'),
         submitting: '提交中',
         queued: '处理中',
         processing: '处理中',
@@ -462,28 +671,74 @@
         failed: '失败',
         canceled: '已停止'
       };
+      const connectedIdleLabel = isDownloading
+        ? '下载权重'
+        : (isLoadingVram ? '加载显存' : (statusText[node.status] || '就绪'));
       badge.textContent = busy
         ? (statusText[node.status] || '处理中')
-        : catalogError
-          ? '服务异常'
-          : !catalog
-            ? '检测中'
-            : !catalog.configured
-              ? '待配置'
-              : !catalog.connected
-                ? '未连接'
-                : (statusText[node.status] || '就绪');
+        : colabWaking
+          ? '唤醒中'
+          : catalogError
+            ? '服务异常'
+            : !catalog
+              ? '检测中'
+              : catalog.connected
+                ? connectedIdleLabel
+                : colab?.state === 'running_detached'
+                  ? '运行中·未连'
+                  : colab?.has_accounts
+                    ? '已休眠'
+                    : !catalog.configured
+                      ? '待配置'
+                      : '未连接';
       badge.classList.toggle(
         'is-success',
         !busy && ['idle', 'succeeded', 'succeeded_no_telegram'].includes(node.status) && Boolean(item) && Boolean(catalog?.connected) && loaded
       );
 
+      const wakeBtn = s.el.querySelector('[data-easycolab-h3-wake]');
+      if (wakeBtn) {
+        const hasColabApi = Boolean(window.DesktopColabAPI?.wake);
+        const showWake = Boolean(hasColabApi && !busy && !catalog?.connected && colab?.has_accounts);
+        wakeBtn.hidden = !showWake;
+        wakeBtn.disabled = Boolean(s.colabActionBusy);
+        wakeBtn.textContent = colabWaking
+          ? '取消唤醒'
+          : (colab?.state === 'running_detached' ? '恢复连接' : '唤醒 GPU');
+      }
+
+      const stopBtn = s.el.querySelector('[data-easycolab-h3-stop]');
+      if (stopBtn) {
+        const hasStopApi = Boolean(window.DesktopColabAPI?.stop);
+        const showStop = Boolean(
+          hasStopApi && !busy && !colabWaking && (
+            catalog?.connection_source === 'managed_colab' || colab?.state === 'running_detached'
+          )
+        );
+        stopBtn.hidden = !showStop;
+        stopBtn.disabled = Boolean(s.colabActionBusy);
+      }
+
+      const downloadBtn = s.el.querySelector('[data-easycolab-h3-download]');
+      const showDownload = Boolean(catalog?.connected && item && !loaded && !busy && (needsDownload || isDownloading));
+      if (downloadBtn) {
+        const dlCount = Number(modelState?.downloaded_count || 0);
+        const totalCount = Number(modelState?.total_count || 0);
+        downloadBtn.hidden = !showDownload;
+        downloadBtn.disabled = Boolean(s.downloadingModel || isDownloading || isLoadingVram);
+        downloadBtn.textContent = (s.downloadingModel || isDownloading)
+          ? (taskPct ? `下载中 ${taskPct}%` : '下载中…')
+          : (totalCount > 0 ? `下载权重 (${dlCount}/${totalCount})` : '下载权重');
+      }
+
       const loadBtn = s.el.querySelector('[data-easycolab-h3-load]');
       if (loadBtn) {
-        const showLoad = Boolean(catalog?.connected && item && !loaded && !busy);
+        const showLoad = Boolean(catalog?.connected && item && !loaded && !busy && !showDownload);
         loadBtn.hidden = !showLoad;
-        loadBtn.disabled = Boolean(s.loadingModel || catalog?.gpu?.is_loading_vram);
-        loadBtn.textContent = s.loadingModel || catalog?.gpu?.is_loading_vram ? '加载中…' : '加载模型';
+        loadBtn.disabled = Boolean(s.loadingModel || isLoadingVram || isDownloading);
+        loadBtn.textContent = (s.loadingModel || isLoadingVram)
+          ? (taskPct ? `加载中 ${taskPct}%` : '加载中…')
+          : '加载模型';
       }
 
       const button = s.el.querySelector('[data-easycolab-h3-run]');
@@ -506,10 +761,20 @@
       const hint = s.el.querySelector('[data-easycolab-h3-source-hint]');
       if (catalogError) {
         hint.textContent = catalogError;
+      } else if (colabWaking) {
+        hint.textContent = colab?.wake_message || `正在唤醒 Colab ${colab?.gpu || 'G4'} 并部署服务…`;
       } else if (catalog && !catalog.configured) {
-        hint.textContent = '请先在设置 → 第三方 API 中填写 EasyColab 服务地址，或先唤醒本地会话';
+        hint.textContent = colab?.has_accounts
+          ? 'Colab GPU 当前已休眠，可点击右下角「唤醒 GPU」直接启动连接'
+          : '请先在设置 → 第三方 中绑定 Google 账号或填写 Colab 服务地址';
       } else if (catalog && !catalog.connected) {
-        hint.textContent = catalog.connection_error || '未连接到 EasyColab 服务';
+        hint.textContent = catalog.connection_error || '未连接到 Colab 推理服务';
+      } else if ((isDownloading || isLoadingVram) && catalog?.gpu?.task_message) {
+        hint.textContent = catalog.gpu.task_message;
+      } else if (needsDownload) {
+        const dlCount = Number(modelState?.downloaded_count || 0);
+        const totalCount = Number(modelState?.total_count || 0);
+        hint.textContent = `当前模型权重尚未下载到云端磁盘（${dlCount}/${totalCount}），可点击右下角「下载权重」或直接提交自动下载加载`;
       } else {
         hint.textContent = item?.summary || '输出口按当前模型自动对接图片或视频节点';
       }
@@ -518,14 +783,41 @@
       if (runtimeEl) {
         if (catalog?.connected) {
           const gpu = catalog.gpu || {};
-          const gpuName = gpu.gpu_name || 'Colab GPU';
-          const vram = gpu.vram_total_gb ? `${Number(gpu.vram_free_gb || 0).toFixed(1)}/${Number(gpu.vram_total_gb).toFixed(0)} GB 可用` : '';
-          const stateLabel = loaded ? '显存已就绪' : (catalog.auto_load_model ? '提交时自动加载' : '需先加载模型');
-          runtimeEl.textContent = [gpuName, vram, stateLabel].filter(Boolean).join(' · ');
+          const gpuName = gpu.gpu_name || colab?.gpu || 'Colab GPU';
+          const vram = gpu.vram_total_gb ? `显存 ${Number(gpu.vram_free_gb || 0).toFixed(1)}/${Number(gpu.vram_total_gb).toFixed(0)}G` : '';
+          const ram = gpu.ram_total_gb ? `内存 ${Number(gpu.ram_free_gb || 0).toFixed(1)}/${Number(gpu.ram_total_gb).toFixed(0)}G` : '';
+          let stateLabel;
+          if (isDownloading) {
+            stateLabel = taskPct ? `下载权重 ${taskPct}%` : '正在下载权重';
+          } else if (isLoadingVram) {
+            stateLabel = taskPct ? `加载显存 ${taskPct}%` : '正在加载显存';
+          } else if (loaded) {
+            stateLabel = '显存已就绪';
+          } else if (needsDownload) {
+            const dlCount = Number(modelState?.downloaded_count || 0);
+            const totalCount = Number(modelState?.total_count || 0);
+            stateLabel = totalCount > 0
+              ? `权重 ${dlCount}/${totalCount}${catalog.auto_load_model ? '·提交自动下载' : ''}`
+              : `待下载${catalog.auto_load_model ? '·提交自动下载' : ''}`;
+          } else {
+            stateLabel = catalog.auto_load_model ? '权重就绪·提交自动加载' : '权重就绪·待加载';
+          }
+          const rateLabel = catalog.connection_source === 'managed_colab' && colab?.burn_rate_hourly != null
+            ? `${Number(colab.burn_rate_hourly).toFixed(2)} CU/h`
+            : '';
+          const idleMin = catalog.connection_source === 'managed_colab' && colab?.idle_remaining_seconds != null
+            ? `${Math.max(1, Math.ceil(Number(colab.idle_remaining_seconds) / 60))}分后休眠`
+            : '';
+          runtimeEl.textContent = [gpuName, vram, ram, stateLabel, rateLabel, idleMin].filter(Boolean).join(' · ');
+        } else if (colabWaking) {
+          runtimeEl.textContent = `正在唤醒 ${colab?.gpu || 'G4'} · 请稍候`;
+        } else if (colab?.has_accounts) {
+          const bal = colab.paid_balance != null ? `${Number(colab.paid_balance).toFixed(2)} CU` : '已绑定';
+          runtimeEl.textContent = `${colab.active_email} · ${bal}`;
         } else if (catalog?.configured) {
-          runtimeEl.textContent = 'EasyColab 服务离线或等待连接';
+          runtimeEl.textContent = 'Colab 推理服务离线或等待连接';
         } else {
-          runtimeEl.textContent = '未配置 EasyColab 连接';
+          runtimeEl.textContent = '未配置 Colab 连接';
         }
       }
 
@@ -533,7 +825,7 @@
       progress.hidden = !busy;
       if (busy) {
         s.el.querySelector('[data-easycolab-h3-bar]').style.width = `${Math.max(8, Math.min(96, Number(s.job?.progress || 15)))}%`;
-        s.el.querySelector('[data-easycolab-h3-stage]').textContent = s.job?.progress_text || 'EasyColab H3 任务进行中';
+        s.el.querySelector('[data-easycolab-h3-stage]').textContent = s.job?.progress_text || 'Colab 任务进行中';
         s.el.querySelector('[data-easycolab-h3-percent]').textContent = s.job?.progress ? `${s.job.progress}%` : '处理中';
       }
       const task = s.pending ? null : s.job;
@@ -542,8 +834,8 @@
         running: busy,
         taskId: node.jobId,
         percent: task?.progress ?? null,
-        title: task?.progress_text || (s.pending ? '正在上传素材并提交' : 'EasyColab H3 任务进行中'),
-        detail: item?.label || (video ? 'MiniMax H3 视频' : 'MiniMax H3 图像'),
+        title: task?.progress_text || (s.pending ? '正在上传素材并提交' : 'Colab 任务进行中'),
+        detail: item?.label || (video ? 'Colab · 视频生成' : 'Colab · 图像生成'),
         startedAt: task?.started_at || task?.created_at || s.progressStartedAt,
         finishedAt: task?.finished_at
       }, s.el);
@@ -558,26 +850,104 @@
       if (!live(s)) return;
       const list = allChoices();
       if (list.length && !list.some(item => item.id === s.node.modelId)) {
-        s.node.modelId = M.DEFAULT_MODEL_ID[s.node.type] || list[0].id;
+        s.node.modelId = M.DEFAULT_MODEL_ID[s.node.type] || M.DEFAULT_MODEL_ID[M.TYPE] || list[0].id;
       }
       s.el.querySelector('[data-easycolab-h3-model]').innerHTML = modelOptions(s.node);
       s.el.querySelector('[data-easycolab-h3-fields]').innerHTML = fieldsHtml(s.node);
       window.DesktopSelect?.enhanceIn?.(s.el);
       window.DesktopSelect?.refreshAll?.();
       paint(s);
+      syncHeight(s);
     }
 
-    function loadCatalog() {
+    function scheduleWakePoll() {
+      if (wakePollTimer) clearTimeout(wakePollTimer);
+      wakePollTimer = setTimeout(() => {
+        wakePollTimer = null;
+        if (sessions.size) loadCatalog().catch(() => {});
+      }, 2500);
+    }
+
+    function loadCatalog(force = false) {
       if (catalogPromise) return catalogPromise;
-      catalogPromise = api.catalog()
+      const request = force === true ? api.catalog(true) : api.catalog();
+      catalogPromise = request
         .then(value => {
+          const nowWaking = Boolean(value?.colab?.waking);
+          const nowModelWorking = Boolean(value?.connected && (value?.gpu?.is_downloading || value?.gpu?.is_loading_vram));
+          if (nowModelWorking) {
+            if (!activeModelOp) {
+              const aid = String(value?.gpu?.active_model_id || '');
+              activeModelOp = {
+                type: value?.gpu?.is_downloading ? 'download' : 'load',
+                modelId: aid,
+                label: modelDisplayLabel(aid),
+                baselineMsg: ''
+              };
+            } else {
+              activeModelOp.baselineMsg = '';
+            }
+            modelPollUntil = 0;
+          } else if (!value?.connected) {
+            modelPollUntil = 0;
+            activeModelOp = null;
+          }
+          const curTaskMsg = String(value?.gpu?.task_message || '').trim();
+          const isFreshErr = Boolean(
+            looksLikeError(curTaskMsg) &&
+            (!activeModelOp?.baselineMsg || curTaskMsg !== activeModelOp.baselineMsg || (activeModelOp?.label && curTaskMsg.includes(activeModelOp.label)))
+          );
+          const opCompletedFast = Boolean(
+            !nowModelWorking && activeModelOp && (
+              (activeModelOp.type === 'load' && activeModelOp.modelId && Array.isArray(value?.loaded_model_ids) && value.loaded_model_ids.includes(activeModelOp.modelId)) ||
+              (activeModelOp.type === 'download' && activeModelOp.modelId && value?.model_states?.[activeModelOp.modelId]?.all_downloaded) ||
+              isFreshErr
+            )
+          );
+          if (opCompletedFast) {
+            modelPollUntil = 0;
+          }
+          const modelGraceActive = Date.now() < modelPollUntil;
+          const justFinishedModel = prevModelWorking && !nowModelWorking && !modelGraceActive;
+          const nowBusy = nowWaking || nowModelWorking || modelGraceActive;
+          if (nowBusy) {
+            scheduleWakePoll();
+          } else if (wakePollTimer) {
+            clearTimeout(wakePollTimer);
+            wakePollTimer = null;
+          }
+          if (prevWaking && !nowWaking && value?.colab?.wake_error) {
+            sessions.forEach(s => feedback(s, value.colab.wake_error, 'error'));
+          }
+          prevWaking = nowWaking;
+          prevModelWorking = nowModelWorking || modelGraceActive;
           catalog = value;
           catalogError = '';
+          let switched = false;
+          sessions.forEach(s => {
+            if (maybeAutoFollowLoadedModel(s, value)) switched = true;
+          });
           sessions.forEach(renderCatalog);
+          if (switched) saveState?.();
+          if (justFinishedModel && activeModelOp) {
+            const outcome = resolveModelOutcome(activeModelOp, value);
+            activeModelOp = null;
+            const matching = [];
+            sessions.forEach(s => {
+              if (!outcome.modelId || s.node.modelId === outcome.modelId) matching.push(s);
+            });
+            const targets = matching.length ? matching : [...sessions.values()];
+            targets.forEach(s => feedback(s, outcome.text, outcome.tone));
+          } else if (justFinishedModel) {
+            activeModelOp = null;
+          }
           return value;
         })
         .catch(error => {
-          catalogError = error.message || 'EasyColab 目录加载失败';
+          sessions.forEach(s => {
+            if (s?.node) delete s.node._autoFollowLoaded;
+          });
+          catalogError = error.message || 'Colab 目录加载失败';
           sessions.forEach(paint);
           throw error;
         })
@@ -590,8 +960,8 @@
     function feedback(s, message = '', tone = 'info') {
       if (!live(s)) return;
       const task = s.job || {};
-      const stage = message || task.progress_text || task.error || 'EasyColab H3 任务';
-      const title = activeKind(s.node) === 'video' ? 'MiniMax H3 视频' : 'MiniMax H3 图像';
+      const stage = message || task.progress_text || task.error || 'Colab 任务';
+      const title = activeKind(s.node) === 'video' ? 'Colab · 视频生成' : 'Colab · 图像生成';
       reportStatus({
         message: `${title} · ${stage}`,
         tone,
@@ -600,11 +970,11 @@
           task_id: s.node.jobId || '',
           node_id: s.id,
           node_title: `${title} · ${s.id.slice(-6)}`,
-          operation_label: 'EasyColab H3 生成',
+          operation_label: 'Colab 云端生成',
           provider_route: 'easycolab_h3',
           status: s.node.status,
           status_label: stage,
-          detail_title: 'EasyColab MiniMax H3 任务状态',
+          detail_title: 'Colab 任务状态',
           progress_text: stage,
           raw_detail: task.error || message || stage
         }
@@ -649,7 +1019,7 @@
             const mimeType = { mov: 'video/quicktime', webm: 'video/webm' }[ext] || 'video/mp4';
             Object.assign(target, {
               mediaUrl: mediaPath,
-              mediaName: task.result_files[slot] || task.result_file || 'MiniMax H3 视频',
+              mediaName: task.result_files[slot] || task.result_file || (selected(s.node)?.short_label ? `${selected(s.node).short_label} 视频` : 'Colab 视频'),
               mimeType,
               status: 'succeeded',
               sourceTaskId: task.task_id
@@ -736,16 +1106,106 @@
       return result;
     }
 
+    async function requestWakeOrRecover(s) {
+      const colabApi = window.DesktopColabAPI;
+      if (!colabApi || s.colabActionBusy) return;
+      s.colabActionBusy = true;
+      paint(s);
+      try {
+        const colab = catalog?.colab || {};
+        if (colab.waking) {
+          await colabApi.cancelWake();
+          feedback(s, '已取消 Colab 唤醒', 'info');
+        } else if (colab.state === 'running_detached') {
+          const res = await colabApi.recover();
+          feedback(s, res?.message || '已恢复 Colab 服务连接', 'success');
+        } else {
+          prevWaking = true;
+          await colabApi.wake();
+          feedback(s, '已发起 Colab GPU 唤醒，请稍候…', 'info');
+        }
+        await loadCatalog().catch(() => {});
+      } catch (error) {
+        feedback(s, error?.message || 'Colab 操作失败', 'error');
+      } finally {
+        s.colabActionBusy = false;
+        if (live(s)) paint(s);
+      }
+    }
+
+    async function requestStopColab(s) {
+      const colabApi = window.DesktopColabAPI;
+      if (!colabApi || s.colabActionBusy) return;
+      if (typeof window.confirm === 'function' && !window.confirm('确认释放当前 Colab 云端 GPU 实例并停止计费？')) {
+        return;
+      }
+      s.colabActionBusy = true;
+      paint(s);
+      try {
+        const res = await colabApi.stop({ scope: 'current' });
+        feedback(s, res?.message || '已释放 Colab 实例', 'success');
+        await loadCatalog().catch(() => {});
+      } catch (error) {
+        feedback(s, error?.message || '释放 Colab 实例失败', 'error');
+      } finally {
+        s.colabActionBusy = false;
+        if (live(s)) paint(s);
+      }
+    }
+
+    function notifySettingsRefresh() {
+      if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('desktop:easycolab-h3-settings-updated'));
+      }
+    }
+
+    async function requestModelDownload(s) {
+      const item = selected(s.node);
+      if (!item || s.downloadingModel || !api.downloadModel) return;
+      s.downloadingModel = true;
+      const label = item.short_label || item.label || item.id;
+      const baselineMsg = String(catalog?.gpu?.task_message || '').trim();
+      activeModelOp = { type: 'download', modelId: item.id, label, baselineMsg };
+      prevModelWorking = true;
+      modelPollUntil = Date.now() + 8000;
+      paint(s);
+      try {
+        const res = await api.downloadModel(item.id);
+        feedback(s, res?.message || `已开始在云端下载 ${item.short_label} 权重`, 'info');
+        await loadCatalog(true).catch(() => {});
+        if (prevModelWorking) scheduleWakePoll();
+        notifySettingsRefresh();
+      } catch (error) {
+        modelPollUntil = 0;
+        prevModelWorking = false;
+        activeModelOp = null;
+        feedback(s, error?.message || '下载权重失败', 'error');
+      } finally {
+        s.downloadingModel = false;
+        if (live(s)) paint(s);
+      }
+    }
+
     async function requestModelLoad(s) {
       const item = selected(s.node);
       if (!item || s.loadingModel) return;
       s.loadingModel = true;
+      const label = item.short_label || item.label || item.id;
+      const baselineMsg = String(catalog?.gpu?.task_message || '').trim();
+      activeModelOp = { type: 'load', modelId: item.id, label, baselineMsg };
+      prevModelWorking = true;
+      modelPollUntil = Date.now() + 8000;
       paint(s);
       try {
         const res = await api.loadModel(item.id);
         feedback(s, res.message || `已请求加载 ${item.short_label} 到显存`, 'info');
-        setTimeout(() => { loadCatalog().catch(() => {}); }, 2500);
+        await loadCatalog(true).catch(() => {});
+        if (prevModelWorking) scheduleWakePoll();
+        notifySettingsRefresh();
       } catch (error) {
+        modelPollUntil = 0;
+        prevModelWorking = false;
+        activeModelOp = null;
         feedback(s, error.message || '加载模型失败', 'error');
       } finally {
         s.loadingModel = false;
@@ -760,10 +1220,10 @@
       try {
         if (!catalog) await loadCatalog();
         if (!catalog?.configured) {
-          throw new Error('请先在设置中填写 EasyColab 服务地址，或先唤醒本地会话');
+          throw new Error('请先在设置 → 第三方 中绑定 Google Colab 账号并唤醒 GPU，或填写外部兼容地址');
         }
         const item = selected(s.node);
-        if (!item) throw new Error('请先选择 EasyColab MiniMax H3 模型');
+        if (!item) throw new Error('请先选择云端模型');
         const mode = modeFor(s.node, item);
         const texts = getTextNodes(s.id).map(node => materializeText(node)).filter(Boolean);
         const prompt = texts.map(v => String(v || '').trim()).filter(Boolean).join('\n\n');
@@ -922,6 +1382,18 @@
             .finally(() => { if (live(s)) paint(s); });
           return;
         }
+        if (event.target.closest('[data-easycolab-h3-wake]')) {
+          requestWakeOrRecover(s);
+          return;
+        }
+        if (event.target.closest('[data-easycolab-h3-stop]')) {
+          requestStopColab(s);
+          return;
+        }
+        if (event.target.closest('[data-easycolab-h3-download]')) {
+          requestModelDownload(s);
+          return;
+        }
         if (event.target.closest('[data-easycolab-h3-load]')) {
           requestModelLoad(s);
           return;
@@ -934,18 +1406,12 @@
       el.addEventListener('change', event => {
         const input = event.target;
         if (input.matches('[data-easycolab-h3-model]')) {
+          delete node._autoFollowLoaded;
           node.modelId = input.value;
           const item = selected(node);
-          if (item) {
-            node.parameters.task_mode = item.default_mode;
-            node.parameters.num_inference_steps = item.defaults.num_inference_steps;
-            node.parameters.width = item.defaults.width;
-            node.parameters.height = item.defaults.height;
-            node.parameters.custom_size = false;
-            if (item.defaults.fps) node.parameters.fps = item.defaults.fps;
-          }
+          if (item) applyModelDefaults(node, item);
           renderCatalog(s);
-          saveState();
+          saveState?.();
           return;
         }
         if (input.matches('[data-easycolab-h3-telegram]')) {
@@ -969,6 +1435,16 @@
       }, { signal: s.abort.signal });
 
       if (node.status === 'submitting' && !node.jobId) node.status = 'failed';
+      if (typeof ResizeObserver === 'function') {
+        const bodyHost = el.querySelector('.desk-easycolab-h3__body');
+        if (bodyHost) {
+          s.ro = new ResizeObserver(() => { syncHeight(s); });
+          s.ro.observe(bodyHost);
+        }
+      }
+      if (catalog && maybeAutoFollowLoadedModel(s, catalog)) {
+        saveState?.();
+      }
       renderCatalog(s);
       if (node.jobId) poll(s);
       if (!catalog) loadCatalog().catch(() => {});
@@ -977,6 +1453,12 @@
     function dispose(id) {
       const s = sessions.get(id);
       if (!s) return;
+      if (s.heightRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(s.heightRaf);
+        s.heightRaf = 0;
+      }
+      s.ro?.disconnect?.();
+      s.ro = null;
       progressView?.releaseWithin(s.el);
       sessions.delete(id);
       s.abort.abort();
@@ -984,12 +1466,16 @@
     }
 
     function disposeAll() {
+      if (wakePollTimer) {
+        clearTimeout(wakePollTimer);
+        wakePollTimer = null;
+      }
       [...sessions.keys()].forEach(dispose);
     }
 
     function reconcile() {
       [...sessions.values()].forEach(s => { if (!live(s)) dispose(s.id); });
-      Object.values(getCanvas().nodes).filter(n => M.TYPES.includes(n.type)).forEach(mount);
+      Object.values(getCanvas().nodes).filter(n => isColabNodeType(n.type)).forEach(mount);
     }
 
     function graphChanged() {
@@ -1011,7 +1497,7 @@
         list.push({
           domain: 'easycolab_h3',
           taskId: s.node.jobId,
-          label: activeKind(s.node) === 'video' ? 'MiniMax H3 视频' : 'MiniMax H3 图像',
+          label: selected(s.node)?.short_label || (activeKind(s.node) === 'video' ? 'Colab 视频' : 'Colab 图像'),
           applyReceipt: receipt => {
             if (!live(s)) return;
             s.node.status = receipt?.status || 'canceled';
@@ -1025,7 +1511,7 @@
     }
 
     window.addEventListener('desktop:easycolab-h3-settings-updated', () => {
-      Promise.resolve(catalogPromise).catch(() => {}).then(loadCatalog).catch(() => {});
+      Promise.resolve(catalogPromise).catch(() => {}).then(() => loadCatalog()).catch(() => {});
     });
 
     return Object.freeze({
@@ -1043,6 +1529,7 @@
       connections: {
         targets: M.targets,
         policy: M.policy,
+        beforeConnectCreated,
         changed: connected,
         removed: graphChanged
       }

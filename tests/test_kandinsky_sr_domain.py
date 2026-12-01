@@ -21,7 +21,7 @@ from backend.routes.kandinsky_sr_routes import create_router
 from backend.services.image_enhancement import _coerce_upscale_tile, _write_upscale_sidecar, process_image_enhancement_task
 
 
-def _create_fake_component(root: Path, *, with_python: bool = True) -> Path:
+def _create_fake_component(root: Path, *, with_python: bool = True, backend: str = contracts.BACKEND) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     src_base = environment.src_dir(root)
     assets = environment.load_assets()
@@ -38,18 +38,22 @@ def _create_fake_component(root: Path, *, with_python: bool = True) -> Path:
         with target.open("wb") as stream:
             stream.truncate(int(item["size"]))
 
+    py_bin = Path(sys.executable).resolve()
     if with_python:
-        py_link = environment.venv_python(root)
-        py_link.parent.mkdir(parents=True, exist_ok=True)
+        py_link = root / "shared-python"
         shutil.copyfile(sys.executable, py_link)
         py_link.chmod(0o755)
+        py_bin = py_link
 
     receipt = {
-        "schema_version": 1,
-        "python": str(environment.venv_python(root)),
+        "schema_version": 2,
+        "backend": backend,
+        "python": str(py_bin),
         "prepared_at": 1700000000,
-        "versions": environment.pinned_packages(),
-        "model_variant": contracts.MODEL_LABEL,
+        "source_repo": assets["source"]["repo"],
+        "source_revision": assets["source"]["revision"],
+        "versions": {name: "99.0.0" for name in environment.REQUIRED_PACKAGES},
+        "model_variant": contracts.MODEL_VARIANT_LABEL,
     }
     (root / "installed.json").write_text(json.dumps(receipt), encoding="utf-8")
     return model_dir
@@ -104,16 +108,35 @@ class KandinskySrDomainTests(unittest.TestCase):
         self.assertEqual(contracts.estimate_tile_count(512, 512, 2, 0.25), 1)
 
     def test_environment_status_and_local_model_validation(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with patch("backend.kandinsky_sr.environment.platform.system", return_value="Linux"), patch(
+            "backend.kandinsky_sr.environment.platform.machine", return_value="x86_64"
+        ):
+            self.assertFalse(environment.supported_platform())
+            with tempfile.TemporaryDirectory() as unsupported_tmp:
+                bad_status = environment.status(Path(unsupported_tmp) / "ksr")
+                self.assertFalse(bad_status["ready"])
+                self.assertTrue(any("Apple Silicon macOS" in reason for reason in bad_status["reasons"]))
+
+        with patch("backend.kandinsky_sr.environment.platform.system", return_value="Darwin"), patch(
+            "backend.kandinsky_sr.environment.platform.machine", return_value="arm64"
+        ), tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(environment.supported_platform())
             root = Path(tmp) / "ksr"
             unready = environment.status(root)
             self.assertFalse(unready["ready"])
+            self.assertEqual(unready["backend"], contracts.BACKEND)
             self.assertGreater(unready["download_bytes"], 9 * 1024**3)
+
+            _create_fake_component(root, backend="pytorch")
+            legacy = environment.status(root, probe=lambda _py, _exp: [])
+            self.assertFalse(legacy["ready"])
+            self.assertTrue(any("重新准备" in reason for reason in legacy["reasons"]))
 
             _create_fake_component(root)
             ready = environment.status(root, probe=lambda _py, _exp: [])
             self.assertTrue(ready["ready"])
             self.assertEqual(ready["reasons"], [])
+            self.assertEqual(ready["backend"], "mlx")
 
             local_model = Path(tmp) / "custom-model"
             (local_model / "transformer").mkdir(parents=True)
@@ -133,18 +156,82 @@ class KandinskySrDomainTests(unittest.TestCase):
 
             self.assertEqual(environment.validate_local_model_dir(local_model), local_model.resolve())
 
+            # Pure MLX converted directory omits transformer._class_name and includes baked_timesteps/mlx_nhwc.
+            (local_model / "transformer" / "config.json").write_text(
+                json.dumps({"model_dim": 2560, "num_visual_blocks": 50, "baked_timesteps": [0.15, 0.244]}),
+                encoding="utf-8",
+            )
+            (local_model / "vae" / "config.json").write_text(
+                json.dumps({"in_channels": 3, "mlx_nhwc": True}), encoding="utf-8"
+            )
+            self.assertEqual(environment.validate_local_model_dir(local_model), local_model.resolve())
+
+            (local_model / "transformer" / "config.json").write_text(
+                json.dumps({"model_dim": 2560}), encoding="utf-8"
+            )
+            with self.assertRaises(ValueError):
+                environment.validate_local_model_dir(local_model)
+
+            (local_model / "transformer" / "config.json").write_text(
+                json.dumps({"_class_name": "KandinskyImageSRBakedTransformer3DModel"}), encoding="utf-8"
+            )
             (local_model / "transformer" / "shard-1.safetensors").unlink()
             with self.assertRaises(ValueError):
                 environment.validate_local_model_dir(local_model)
+
+    def test_prepare_migrates_legacy_state_preserves_weights_and_worker_is_pure_mlx(self):
+        worker_text = (Path(__file__).resolve().parents[1] / "backend/kandinsky_sr/worker.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("import torch", worker_text)
+        self.assertNotIn("from diffusers", worker_text)
+        self.assertNotIn("import transformers", worker_text)
+        self.assertIn("mlx_kandinsky_imagesr", worker_text)
+
+        with patch("backend.kandinsky_sr.environment.platform.system", return_value="Darwin"), patch(
+            "backend.kandinsky_sr.environment.platform.machine", return_value="arm64"
+        ), tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "ksr"
+            old_venv_py = root / "venv" / "bin" / "python"
+            old_venv_py.parent.mkdir(parents=True)
+            old_venv_py.write_text("#!/bin/sh\n", encoding="utf-8")
+            stale_pkg = environment.src_dir(root) / "src" / "kandinsky_image_sr" / "__init__.py"
+            stale_pkg.parent.mkdir(parents=True)
+            stale_pkg.write_text("# old pytorch", encoding="utf-8")
+
+            marker_dir = environment.default_model_dir(root)
+            marker_dir.mkdir(parents=True)
+            assets = environment.load_assets()
+            model_files = set(assets["model"]["files"].keys())
+
+            def fake_fetch(_url, target, *, size, **_kw):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("wb") as stream:
+                    stream.truncate(int(size))
+                return target
+
+            result = environment.prepare(
+                root=root,
+                fetch=fake_fetch,
+                probe=lambda _py, _exp: [],
+                version_reader=lambda _py, _exp: {"mlx": "0.32.2"},
+            )
+            self.assertTrue(result["ready"])
+            self.assertEqual(result["backend"], "mlx")
+            self.assertFalse((root / "venv").exists())
+            self.assertFalse(stale_pkg.exists())
+            receipt = environment.read_receipt(root)
+            self.assertEqual(receipt["schema_version"], 2)
+            self.assertEqual(receipt["backend"], "mlx")
+            self.assertEqual(receipt["versions"], {"mlx": "0.32.2"})
+            for rel in model_files:
+                self.assertTrue((marker_dir / rel).is_file())
 
     def test_runtime_worker_progress_error_and_cancel(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             root = base / "components" / "kandinsky-sr"
             _create_fake_component(root, with_python=False)
-            py_path = environment.venv_python(root)
-            py_path.parent.mkdir(parents=True, exist_ok=True)
-            py_path.symlink_to(sys.executable)
 
             fake_worker = base / "fake_worker.py"
             fake_worker.write_text(
@@ -160,7 +247,7 @@ class KandinskySrDomainTests(unittest.TestCase):
                     "img = Image.new('RGB', (128, 128), (12, 34, 56))",
                     "Path(spec['output_path']).parent.mkdir(parents=True, exist_ok=True)",
                     "img.save(spec['output_path'])",
-                    "print('KSR_EVENT ' + json.dumps({'event': 'result', 'input_width': 64, 'input_height': 64, 'output_width': 128, 'output_height': 128, 'scale': 2, 'model': spec['model'], 'device': 'mps'}), flush=True)",
+                    "print('KSR_EVENT ' + json.dumps({'event': 'result', 'input_width': 64, 'input_height': 64, 'output_width': 128, 'output_height': 128, 'scale': 2, 'model': spec['model'], 'device': 'mlx'}), flush=True)",
                 ]),
                 encoding="utf-8",
             )
@@ -185,7 +272,7 @@ class KandinskySrDomainTests(unittest.TestCase):
                 progress=lambda ratio, text: progress_events.append((ratio, text)),
             )
             self.assertEqual(len(before_calls), 1)
-            self.assertEqual((res.output_width, res.output_height, res.scale, res.device), (128, 128, 2, "mps"))
+            self.assertEqual((res.output_width, res.output_height, res.scale, res.device), (128, 128, 2, "mlx"))
             self.assertTrue(out.is_file())
             self.assertTrue(any("1/2" in text for _, text in progress_events))
 
@@ -206,7 +293,7 @@ class KandinskySrDomainTests(unittest.TestCase):
                 def execute(self, source, output, *, options, cancelled, progress):
                     progress(0.5, "超分分块 1/1")
                     Image.new("RGBA", (32, 32), (10, 20, 30, 255)).save(output)
-                    return Result(16, 16, 32, 32, int(options["upscale_factor"]), "kandinsky-imagesr-2.0", "mps")
+                    return Result(16, 16, 32, 32, int(options["upscale_factor"]), "kandinsky-imagesr-2.0", "mlx")
 
             svc = Service(
                 root,

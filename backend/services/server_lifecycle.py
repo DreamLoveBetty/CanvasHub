@@ -34,6 +34,8 @@ def run_server(
     recover_qwen21_tasks=lambda: None,
     recover_moss_tasks=lambda: None,
     recover_easycolab_h3_tasks=lambda: None,
+    recover_colab_runtime=lambda: None,
+    shutdown_colab_runtime=lambda: None,
     run_extension_startup_hooks=lambda: 0,
 ):
     """启动服务器"""
@@ -50,6 +52,7 @@ def run_server(
     _init_generation_semaphore()
     recover_cyimg_tasks()
     recover_easycolab_h3_tasks()
+    recover_colab_runtime()
     recover_krea2_tasks()
     recover_qwen21_tasks()
     recover_moss_tasks()
@@ -87,3 +90,5 @@ def run_server(
             httpd.serve_forever()
         except KeyboardInterrupt:
             print("\n👋 服务器关闭")
+        finally:
+            shutdown_colab_runtime()

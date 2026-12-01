@@ -4,7 +4,7 @@
 // runs the fallback path: an evenodd clip-path cut into the painted overlay. The snapshot
 // path (real page, refraction) lives in desktop-theme-ripple-snapshot.js.
 (function () {
-  const POINTS = 96;
+  const POINTS = 64;
   const MAX_AMPLITUDE = 80;
   const AMPLITUDE_RATIO = 0.16;
   // Integer angular frequencies keep the outline closed; each term drifts at its own speed.
@@ -13,9 +13,9 @@
     { frequency: 3, weight: 0.32, speed: -6.8 },
     { frequency: 7, weight: 0.18, speed: 10.2 },
   ];
-  // Ten centred strokes of growing width, each clipped to one side of the edge, stack into a
-  // band that fades over BAND_REACH px; the CSS colour's alpha is roughly its peak.
-  const BAND_STEPS = 10;
+  // Three centred strokes of growing width, each clipped to one side of the edge, stack into a
+  // band that fades over BAND_REACH px with minimal canvas stroke overhead per frame.
+  const BAND_STEPS = 3;
   const BAND_REACH = 28;
   // Reveal speed presets, slowest first. The settings slider shows them; preferences store
   // the key and read the duration back. 'standard' is the original 1400ms reveal.
@@ -111,7 +111,8 @@
     canvas.className = 'desk-theme-ripple-edge';
     canvas.dataset.from = fromTheme;
     canvas.setAttribute('aria-hidden', 'true');
-    const scale = Math.min(2, window.devicePixelRatio || 1);
+    // Soft water-edge shading needs only 1x canvas resolution; skipping 2x oversampling cuts fill area by 4x.
+    const scale = 1;
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
     const context = canvas.getContext('2d');

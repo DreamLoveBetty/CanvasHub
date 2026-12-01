@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "source": {
+    "repo": "vanch007/easycolab",
+    "revision": "8a08b3bd5dd088bb155c7a7ae565a91d5a6c5575",
+    "license": "Apache-2.0",
+    "raw_base_url": "https://raw.githubusercontent.com/vanch007/easycolab/8a08b3bd5dd088bb155c7a7ae565a91d5a6c5575",
+    "files": {
+      "app.py": {
+        "size": 792899,
+        "sha256": "2d0b7ae36514c367ffd29dfc9e07b9fd5823e79a4d7ea980ef6400584be6c6d0"
+      },
+      "runtime_auth.py": {
+        "size": 4864,
+        "sha256": "7497ec72d8fad9dbbb7ed5744d5514f7f9f92435e13a0474743879ba8eea297c"
+      }
+    }
+  }
+}

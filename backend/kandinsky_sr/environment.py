@@ -1,4 +1,4 @@
-"""Explicit preparation and readiness status for the isolated Kandinsky ImageSR 2.0 environment."""
+"""Explicit preparation and readiness status for pure-MLX Kandinsky ImageSR 2.0 on Apple Silicon."""
 from __future__ import annotations
 
 import argparse
@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import shutil
 import subprocess
 import sys
@@ -16,22 +15,25 @@ from typing import Any, Dict, List, Optional
 
 from ..app_config import APP_DATA_DIR
 from ..local_image.downloads import DIRECT, download
-from .contracts import ENGINE, MODEL_KEY, MODEL_LABEL, PREPARE_PREFIX, PYTHON_VERSION
+from .contracts import BACKEND, ENGINE, MODEL_KEY, MODEL_VARIANT_LABEL, PREPARE_PREFIX
 
-REQUIREMENTS = Path(__file__).with_name("requirements.lock")
 ASSETS_LOCK = Path(__file__).with_name("assets.lock.json")
 SHARED_RECEIPTS = ("qwen21", "krea2", "moss")
 GITHUB_RAW_URL = "https://raw.githubusercontent.com/{repo}/{revision}/{file}"
 HF_URL = "https://huggingface.co/{repo}/resolve/{revision}/{file}"
-_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", str(Path.home() / ".local" / "bin"))
+
+REQUIRED_PACKAGES: Dict[str, tuple[int, ...]] = {
+    "mlx": (0, 31, 0),
+    "numpy": (1, 26, 0),
+    "pillow": (10, 0, 0),
+    "huggingface-hub": (0, 25, 0),
+    "safetensors": (0, 4, 0),
+    "scipy": (1, 11, 0),
+}
 
 
 def component_root() -> Path:
     return APP_DATA_DIR / "components" / "kandinsky-sr"
-
-
-def venv_python(root: Optional[Path] = None) -> Path:
-    return Path(root or component_root()) / "venv" / "bin" / "python"
 
 
 def src_dir(root: Optional[Path] = None) -> Path:
@@ -55,11 +57,6 @@ def load_assets() -> Dict[str, Any]:
     return json.loads(ASSETS_LOCK.read_text(encoding="utf-8"))
 
 
-def pinned_packages(path: Path = REQUIREMENTS) -> Dict[str, str]:
-    """{name: version} from the hash lock, with continuation lines skipped."""
-    return dict(re.findall(r"^([A-Za-z0-9._-]+)==([^\s\\]+)", Path(path).read_text(encoding="utf-8"), re.M))
-
-
 def read_receipt(root: Optional[Path] = None) -> Dict[str, Any]:
     try:
         value = json.loads((Path(root or component_root()) / "installed.json").read_text(encoding="utf-8"))
@@ -69,23 +66,16 @@ def read_receipt(root: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def supported_platform() -> bool:
-    system = platform.system()
-    machine = platform.machine().lower()
-    if system == "Darwin":
-        return machine == "arm64"
-    return system in ("Linux", "Windows") and machine in ("x86_64", "amd64", "arm64", "aarch64")
+    return platform.system() == "Darwin" and platform.machine().lower() == "arm64"
 
 
-def locate_tool(name: str) -> Optional[str]:
-    candidates = [shutil.which(name)] + [str(Path(directory) / name) for directory in _TOOL_DIRS]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+def shared_python(receipt: Optional[Dict[str, Any]] = None, components: Optional[Path] = None) -> Optional[Path]:
+    """Resolve the shared CanvasHub Python interpreter without importing MLX."""
+    recorded = (receipt or {}).get("python")
+    if isinstance(recorded, str) and recorded.strip():
+        candidate = Path(recorded)
+        if candidate.is_absolute() and candidate.is_file():
             return candidate
-    return None
-
-
-def launcher_python(components: Optional[Path] = None) -> Optional[Path]:
-    """Interpreter that runs `prepare` (must import backend.*)."""
     if not getattr(sys, "frozen", False):
         return Path(sys.executable).absolute()
     base = Path(components or APP_DATA_DIR / "components")
@@ -96,14 +86,54 @@ def launcher_python(components: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-def probe_packages(python: Path, expected: Dict[str, str]) -> List[str]:
-    """Names whose installed version differs from the lock, read inside the isolated interpreter."""
+def launcher_python(components: Optional[Path] = None) -> Optional[Path]:
+    """Interpreter that runs `prepare` (must import backend.*)."""
+    return shared_python(components=components)
+
+
+def probe_packages(
+    python: Path,
+    expected: Dict[str, tuple[int, ...]] = REQUIRED_PACKAGES,
+) -> List[str]:
+    """Return names of missing or under-versioned packages checked in the target interpreter."""
+    spec = {name: list(ver) if isinstance(ver, (tuple, list)) else str(ver) for name, ver in expected.items()}
     code = (
-        "import importlib.metadata as m,json,sys\n"
-        "def v(n):\n try: return m.version(n)\n except m.PackageNotFoundError: return None\n"
-        "print(json.dumps([n for n,w in json.loads(sys.argv[1]).items() if v(n)!=w]))"
+        "import importlib.metadata as m, json, re, sys\n"
+        "def vt(s):\n"
+        "  nums = [int(x) for x in re.findall(r'\\d+', str(s).split('+', 1)[0])[:3]]\n"
+        "  return tuple(nums + [0] * (3 - len(nums)))\n"
+        "def cur(n):\n"
+        "  try: return m.version(n)\n"
+        "  except m.PackageNotFoundError: return None\n"
+        "bad = []\n"
+        "for name, minv in json.loads(sys.argv[1]).items():\n"
+        "  got = cur(name)\n"
+        "  req = tuple(minv) if isinstance(minv, list) else vt(minv)\n"
+        "  if got is None or vt(got) < req: bad.append(name)\n"
+        "print(json.dumps(bad))"
     )
-    output = subprocess.check_output([str(python), "-I", "-c", code, json.dumps(expected)], text=True, timeout=30)
+    output = subprocess.check_output([str(python), "-I", "-c", code, json.dumps(spec)], text=True, timeout=30)
+    return json.loads(output)
+
+
+def installed_versions(
+    python: Path,
+    expected: Dict[str, tuple[int, ...]] = REQUIRED_PACKAGES,
+) -> Dict[str, str]:
+    """Read exact installed package versions for the receipt inside the target interpreter."""
+    code = (
+        "import importlib.metadata as m, json, sys\n"
+        "out = {}\n"
+        "for name in json.loads(sys.argv[1]):\n"
+        "  try: out[name] = m.version(name)\n"
+        "  except m.PackageNotFoundError: pass\n"
+        "print(json.dumps(out))"
+    )
+    output = subprocess.check_output(
+        [str(python), "-I", "-c", code, json.dumps(list(expected.keys()))],
+        text=True,
+        timeout=30,
+    )
     return json.loads(output)
 
 
@@ -114,27 +144,48 @@ def _require_regular_file(directory: Path, rel_path: str) -> Path:
     return candidate
 
 
+def _is_positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
 def validate_local_model_dir(path: Path) -> Path:
-    """Validate a local Kandinsky ImageSR 2.0 Diffusers directory."""
+    """Validate a local Kandinsky ImageSR 2.0 Diffusers or MLX checkpoint directory."""
     directory = Path(path).expanduser().resolve()
     if not directory.is_dir():
         raise ValueError("指定的模型目录不存在")
 
     model_index = _require_regular_file(directory, "model_index.json")
     transformer_cfg_path = _require_regular_file(directory, "transformer/config.json")
-    _require_regular_file(directory, "vae/config.json")
+    vae_cfg_path = _require_regular_file(directory, "vae/config.json")
     _require_regular_file(directory, "vae/diffusion_pytorch_model.safetensors")
 
     try:
         index_meta = json.loads(model_index.read_text(encoding="utf-8"))
         transformer_cfg = json.loads(transformer_cfg_path.read_text(encoding="utf-8"))
+        vae_cfg = json.loads(vae_cfg_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError("模型配置文件无法读取") from exc
 
-    if index_meta.get("_class_name") != "KandinskyImageSRPipeline":
+    if not isinstance(index_meta, dict) or index_meta.get("_class_name") != "KandinskyImageSRPipeline":
         raise ValueError("模型索引不是 KandinskyImageSRPipeline")
-    if transformer_cfg.get("_class_name") != "KandinskyImageSRBakedTransformer3DModel":
-        raise ValueError("Transformer 配置不是 KandinskyImageSRBakedTransformer3DModel")
+    if not isinstance(vae_cfg, dict):
+        raise ValueError("VAE 配置格式无效")
+    if not isinstance(transformer_cfg, dict):
+        raise ValueError("Transformer 配置格式无效")
+
+    class_name = transformer_cfg.get("_class_name")
+    if class_name is not None:
+        if class_name != "KandinskyImageSRBakedTransformer3DModel":
+            raise ValueError("Transformer 配置不是 KandinskyImageSRBakedTransformer3DModel")
+    else:
+        timesteps = transformer_cfg.get("baked_timesteps")
+        if (
+            not isinstance(timesteps, list)
+            or not timesteps
+            or not _is_positive_int(transformer_cfg.get("num_visual_blocks"))
+            or not _is_positive_int(transformer_cfg.get("model_dim"))
+        ):
+            raise ValueError("Transformer MLX 配置缺少必要字段")
 
     shards_index = directory / "transformer" / "diffusion_pytorch_model.safetensors.index.json"
     single_weights = directory / "transformer" / "diffusion_pytorch_model.safetensors"
@@ -195,21 +246,24 @@ def status(root: Optional[Path] = None, *, probe=None) -> Dict[str, Any]:
     root = Path(root or component_root())
     reasons: List[str] = []
     if not supported_platform():
-        reasons.append("当前系统架构不支持 Kandinsky SR 本地运行")
+        reasons.append("Kandinsky SR MLX 仅支持 Apple Silicon macOS")
     receipt = read_receipt(root)
-    python = venv_python(root)
     if not receipt:
         reasons.append("Kandinsky SR 环境尚未准备")
-    elif not python.is_file():
-        reasons.append("Kandinsky SR 隔离环境丢失")
+    elif receipt.get("backend") != BACKEND:
+        reasons.append("Kandinsky SR 需要重新准备以切换至纯 MLX 引擎")
     else:
-        try:
-            mismatched = probe(python, pinned_packages())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            reasons.append("无法读取 Kandinsky SR 隔离环境")
+        python = shared_python(receipt, components=root.parent)
+        if python is None or not python.is_file():
+            reasons.append("Kandinsky SR 共享 Python 环境缺失")
         else:
-            if mismatched:
-                reasons.append(f"Kandinsky SR 依赖版本不符：{mismatched[0]}")
+            try:
+                mismatched = probe(python, REQUIRED_PACKAGES)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                reasons.append("无法检查 Kandinsky SR 共享 MLX 环境")
+            else:
+                if mismatched:
+                    reasons.append(f"Kandinsky SR 依赖版本未满足：{mismatched[0]}")
         miss_src = missing_source(root)
         if miss_src:
             reasons.append(f"Kandinsky SR 运行代码缺失：{miss_src[0]}")
@@ -229,32 +283,10 @@ def status(root: Optional[Path] = None, *, probe=None) -> Dict[str, Any]:
         "reasons": reasons,
         "prepared_at": receipt.get("prepared_at"),
         "download_bytes": download_bytes(),
-        "model_variant": receipt.get("model_variant") or MODEL_LABEL,
+        "model_variant": receipt.get("model_variant") or MODEL_VARIANT_LABEL,
         "engine": ENGINE,
+        "backend": BACKEND,
     }
-
-
-def _create_venv(root: Path, uv: str, run) -> Path:
-    (Path(root) / "installed.json").unlink(missing_ok=True)
-    target = Path(root) / "venv"
-    shutil.rmtree(target, ignore_errors=True)
-    run([uv, "venv", "--no-config", "--python", PYTHON_VERSION, str(target)], check=True)
-    run(
-        [
-            uv,
-            "pip",
-            "install",
-            "--no-config",
-            "--python",
-            str(target / "bin" / "python"),
-            "--require-hashes",
-            "--no-deps",
-            "-r",
-            str(REQUIREMENTS),
-        ],
-        check=True,
-    )
-    return target / "bin" / "python"
 
 
 def _fetch_file(fetch, urls, target: Path, item: Dict[str, Any], progress) -> None:
@@ -284,10 +316,10 @@ def _download_assets(root: Path, fetch, *, include_model: bool) -> None:
     source_base = src_dir(root)
     for rel, item in source_meta["files"].items():
         target = source_base / rel
-        emit("assets", f"下载运行代码 · {rel}", downloaded=done, total=total, file=rel)
+        emit("assets", f"下载 MLX 推理代码 · {rel}", downloaded=done, total=total, file=rel)
 
         def report_src(position: int, _size: int, base: int = done, label: str = rel) -> None:
-            emit("assets", f"下载运行代码 · {label}", downloaded=base + position, total=total, file=label)
+            emit("assets", f"下载 MLX 推理代码 · {label}", downloaded=base + position, total=total, file=label)
 
         url = GITHUB_RAW_URL.format(repo=source_meta["repo"], revision=source_meta["revision"], file=rel)
         _fetch_file(fetch, [(url, None), (url, DIRECT)], target, item, report_src)
@@ -299,10 +331,10 @@ def _download_assets(root: Path, fetch, *, include_model: bool) -> None:
     model_base = default_model_dir(root)
     for rel, item in model_meta["files"].items():
         target = model_base / rel
-        emit("assets", f"下载 {model_meta['repo']} · {rel}", downloaded=done, total=total, file=rel)
+        emit("assets", f"校验或下载 {model_meta['repo']} · {rel}", downloaded=done, total=total, file=rel)
 
         def report_model(position: int, _size: int, base: int = done, label: str = rel) -> None:
-            emit("assets", f"下载 {model_meta['repo']} · {label}", downloaded=base + position, total=total, file=label)
+            emit("assets", f"校验或下载 {model_meta['repo']} · {label}", downloaded=base + position, total=total, file=label)
 
         url = HF_URL.format(repo=model_meta["repo"], revision=model_meta["revision"], file=rel)
         _fetch_file(fetch, [(url, None), (url, DIRECT)], target, item, report_model)
@@ -314,42 +346,55 @@ def prepare(
     root: Optional[Path] = None,
     model_dir: Optional[str | Path] = None,
     skip_model: bool = False,
-    uv: Optional[str] = None,
-    run=subprocess.run,
     fetch=download,
-    tool_locator=None,
+    probe=probe_packages,
+    version_reader=installed_versions,
 ) -> Dict[str, Any]:
-    """User-triggered: build isolated venv, fetch pinned source + weights (or bind local dir), then write receipt."""
-    tool_locator = tool_locator or locate_tool
+    """User-triggered: verify shared MLX packages, sync pinned MLX source, reuse/fetch weights, write receipt."""
     root = Path(root or component_root())
     if not supported_platform():
-        raise RuntimeError("当前系统架构不支持 Kandinsky SR 本地运行")
-    uv_bin = uv or tool_locator("uv")
-    if not uv_bin:
-        raise RuntimeError("未找到 uv，无法准备 Kandinsky SR 环境")
+        raise RuntimeError("Kandinsky SR MLX 仅支持 Apple Silicon macOS")
 
     if skip_model and model_dir is not None and str(model_dir).strip():
         raise ValueError("--skip-model 与 --model-dir 不能同时使用")
 
+    python = shared_python(components=root.parent)
+    if python is None or not python.is_file():
+        raise RuntimeError("未找到 CanvasHub 共享 Python 环境")
+    missing_pkgs = probe(python, REQUIRED_PACKAGES)
+    if missing_pkgs:
+        raise RuntimeError(f"共享 Python 环境缺少或版本过低：{', '.join(missing_pkgs)}")
+
     bound_dir: Optional[Path] = None
-    model_variant = MODEL_LABEL
+    model_variant = MODEL_VARIANT_LABEL
     if model_dir is not None and str(model_dir).strip():
         bound_dir = validate_local_model_dir(Path(model_dir))
-        model_variant = f"{MODEL_LABEL} (本地绑定)"
+        model_variant = f"{MODEL_VARIANT_LABEL} (本地绑定)"
 
     root.mkdir(parents=True, exist_ok=True)
     with (root / ".install.lock").open("w", encoding="utf-8") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
-        emit("environment", f"创建隔离环境（Python {PYTHON_VERSION}）")
-        created = _create_venv(root, uv_bin, run)
+        emit("environment", "清理旧版隔离环境并校验共享 MLX 依赖...")
+        shutil.rmtree(root / "venv", ignore_errors=True)
+        stale_pytorch_src = src_dir(root) / "src" / "kandinsky_image_sr"
+        if stale_pytorch_src.exists() or missing_source(root):
+            shutil.rmtree(src_dir(root), ignore_errors=True)
         _download_assets(root, fetch, include_model=(bound_dir is None and not skip_model))
         if skip_model:
             default_model_dir(root).mkdir(parents=True, exist_ok=True)
+        try:
+            versions = version_reader(python, REQUIRED_PACKAGES)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            versions = {}
+        assets = load_assets()
         receipt: Dict[str, Any] = {
-            "schema_version": 1,
-            "python": str(created),
+            "schema_version": 2,
+            "backend": BACKEND,
+            "python": str(python),
             "prepared_at": int(time.time()),
-            "versions": pinned_packages(),
+            "source_repo": assets["source"]["repo"],
+            "source_revision": assets["source"]["revision"],
+            "versions": versions,
             "model_variant": model_variant,
         }
         if bound_dir is not None:
@@ -357,17 +402,17 @@ def prepare(
         pending = root / "installed.json.tmp"
         pending.write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(pending, root / "installed.json")
-    emit("complete", "Kandinsky SR 运行环境已就绪（请将模型权重放入默认目录）" if skip_model else "Kandinsky SR 环境已就绪")
-    return status(root)
+    emit("complete", "Kandinsky SR MLX 运行环境已就绪（请将模型权重放入默认目录）" if skip_model else "Kandinsky SR MLX 环境已就绪")
+    return status(root, probe=probe)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Prepare the isolated Kandinsky ImageSR 2.0 environment")
+    parser = argparse.ArgumentParser(description="Prepare the pure-MLX Kandinsky ImageSR 2.0 environment")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status")
     prep = commands.add_parser("prepare")
     prep.add_argument("--model-dir", default=None, help="Bind an existing local Kandinsky-ImageSR-2.0 directory")
-    prep.add_argument("--skip-model", action="store_true", help="Prepare isolated venv and source without downloading model weights")
+    prep.add_argument("--skip-model", action="store_true", help="Prepare MLX source without downloading model weights")
     args = parser.parse_args(argv)
     try:
         result = (

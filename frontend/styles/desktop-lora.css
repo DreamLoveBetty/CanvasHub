@@ -133,15 +133,16 @@
   font-weight: var(--desk-font-weight-semibold);
   letter-spacing: .04em;
 }
-.desk-app .desk-lora-card__text { display: grid; gap: var(--desk-space-1); padding: var(--desk-space-4) var(--desk-space-5) 0; }
+.desk-app .desk-lora-card__text { display: grid; gap: var(--desk-space-1); padding: var(--desk-space-4) var(--desk-space-5) 0; font-family: var(--desk-font-family-serif); }
 .desk-app .desk-lora-card__text strong {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--desk-font-size-label);
+  font-weight: var(--desk-font-weight-medium);
 }
-.desk-app .desk-lora-card__text small { color: var(--desk-muted); font-size: var(--desk-font-size-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-app .desk-lora-card__text small { color: var(--desk-muted); font-size: var(--desk-font-size-caption); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desk-app .desk-lora-card footer {
   display: flex;
   flex: 0 0 auto;
@@ -150,11 +151,13 @@
   align-items: center;
   padding: var(--desk-space-2) var(--desk-space-5) var(--desk-space-4);
   gap: var(--desk-space-3);
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-caption);
+  font-style: italic;
   color: var(--desk-muted);
 }
 .desk-app .desk-lora-card footer > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-app .desk-lora-card footer .desk-button { flex: 0 0 auto; height: var(--desk-control-height-xs); min-height: var(--desk-control-height-xs); }
+.desk-app .desk-lora-card footer .desk-button { flex: 0 0 auto; height: var(--desk-control-height-xs); min-height: var(--desk-control-height-xs); font-style: normal; }
 .desk-app .desk-lora-empty { grid-column: 1/-1; padding: 40px 16px; text-align: center; color: var(--desk-muted); }
 .desk-app .desk-lora-pagination { display: flex; align-items: center; gap: var(--desk-space-6); min-height: var(--desk-control-height-sm); padding-top: var(--desk-space-4); font-size: var(--desk-font-size-caption); }
 .desk-app .desk-lora-pagination > [data-lora-pager] { display: flex; flex: 0 0 auto; align-items: center; gap: var(--desk-space-4); }

@@ -9,6 +9,7 @@
     IMAGE_GROUP_MAX_ITEMS, SNAP_THRESHOLD_PX
   }) {
     let nodeGroupSequence = 0;
+    let lastSelectionToolbarState = null;
 
     function normalizeNodeGroupId(value) {
       const normalized = String(value || '').trim();
@@ -181,16 +182,71 @@
       };
     }
 
-    function updateSelectionToolbar() {
+    function updateSelectionToolbar(options = {}) {
       if (!els.deskSelectionToolbar) return;
       const selectedIds = getSelectedNodeIds();
       if (selectedIds.length < 2) {
+        lastSelectionToolbarState = null;
         els.deskSelectionToolbar.classList.remove('is-active');
         els.deskSelectionBounds?.classList.remove('is-active', 'is-grouped');
         return;
       }
-      const bounds = getBoundsForNodeIds(selectedIds);
+      const selectionKey = selectedIds.join('\n');
+      if (
+        options.positionOnly
+        && els.deskSelectionToolbar.classList.contains('is-active')
+        && lastSelectionToolbarState
+        && lastSelectionToolbarState.key === selectionKey
+      ) {
+        let bounds = options.bounds || null;
+        if (!bounds && options.reuseBounds) bounds = lastSelectionToolbarState.bounds;
+        if (!bounds) {
+          const canvasNodes = getCanvas().nodes || {};
+          bounds = getBoundsFromRects(selectedIds.map(nodeId => {
+            const node = canvasNodes[nodeId];
+            if (!node) return null;
+            const cachedSize = lastSelectionToolbarState.sizes.get(nodeId);
+            return {
+              x: node.x,
+              y: node.y,
+              width: cachedSize?.width || node.width,
+              height: cachedSize?.height || node.height
+            };
+          }).filter(Boolean));
+        }
+        if (!bounds) return;
+        lastSelectionToolbarState.bounds = bounds;
+        const rect = worldRectToCanvasRect(bounds);
+        if (els.deskSelectionBounds) {
+          els.deskSelectionBounds.style.left = `${rect.left}px`;
+          els.deskSelectionBounds.style.top = `${rect.top}px`;
+          els.deskSelectionBounds.style.width = `${rect.width}px`;
+          els.deskSelectionBounds.style.height = `${rect.height}px`;
+        }
+        const toolbarTop = Math.max(8, rect.top - 42);
+        els.deskSelectionCount?.parentElement?.style?.setProperty?.(
+          '--desk-selection-meta-top',
+          `${toolbarTop - rect.top - 1}px`
+        );
+        els.deskSelectionToolbar.style.left = `${Math.max(8, rect.left)}px`;
+        els.deskSelectionToolbar.style.top = `${toolbarTop}px`;
+        return;
+      }
+      const canvasNodes = getCanvas().nodes || {};
+      const sizes = new Map();
+      const nodeRects = [];
+      selectedIds.forEach(nodeId => {
+        const node = canvasNodes[nodeId];
+        if (!node) return;
+        const el = getNodeElement(nodeId);
+        const width = el?.offsetWidth || node.width;
+        const height = el?.offsetHeight || node.height;
+        sizes.set(nodeId, { width, height });
+        nodeRects.push({ x: node.x, y: node.y, width, height });
+      });
+      const bounds = getBoundsFromRects(nodeRects);
       if (!bounds) return;
+      lastSelectionToolbarState = { key: selectionKey, bounds, sizes };
       const groupState = getSelectionGroupState(selectedIds);
       const units = getSelectionUnits(selectedIds);
       const imageGroupButton = els.deskSelectionToolbar.querySelector('[data-create-image-group]');
@@ -395,29 +451,38 @@
       marquee = null;
     }
 
-    function getMovedBounds(groupIds, positions, dx, dy) {
+    function getMovedBounds(groupIds, positions, dx, dy, nodeSizes = null) {
       return getBoundsFromRects(groupIds.map(nodeId => {
         const node = getCanvas().nodes[nodeId];
         const base = positions[nodeId];
         if (!node || !base) return null;
+        const cachedSize = nodeSizes?.get?.(nodeId);
         return {
           x: base.x + dx,
           y: base.y + dy,
-          width: getNodeElement(nodeId)?.offsetWidth || node.width,
-          height: getNodeElement(nodeId)?.offsetHeight || node.height
+          width: cachedSize?.width || getNodeElement(nodeId)?.offsetWidth || node.width,
+          height: cachedSize?.height || getNodeElement(nodeId)?.offsetHeight || node.height
         };
       }).filter(Boolean));
     }
 
     function resolveSnap(groupIds, positions, dx, dy, options = {}) {
-      const movingBounds = getMovedBounds(groupIds, positions, dx, dy);
+      const movingBounds = getMovedBounds(groupIds, positions, dx, dy, options.nodeSizes);
       if (!movingBounds) return { dx, dy, guides: {} };
       const threshold = SNAP_THRESHOLD_PX / getCanvas().scale;
       const excludedIds = new Set(options.excludeNodeIds || []);
-      const others = Object.keys(getCanvas().nodes)
-        .filter(nodeId => !groupIds.includes(nodeId) && !excludedIds.has(nodeId))
-        .map(getNodeBoundsById)
-        .filter(Boolean);
+      let others;
+      if (options.staticBounds && typeof options.staticBounds.forEach === 'function') {
+        others = [];
+        options.staticBounds.forEach((rect, nodeId) => {
+          if (rect && !groupIds.includes(nodeId) && !excludedIds.has(nodeId)) others.push(rect);
+        });
+      } else {
+        others = Object.keys(getCanvas().nodes)
+          .filter(nodeId => !groupIds.includes(nodeId) && !excludedIds.has(nodeId))
+          .map(getNodeBoundsById)
+          .filter(Boolean);
+      }
       const movingX = [
         { value: movingBounds.x, kind: 'left' },
         { value: movingBounds.centerX, kind: 'center' },

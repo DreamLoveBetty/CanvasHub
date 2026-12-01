@@ -44,6 +44,8 @@
     const floatingSwellStates = new Set();
     let floatingSwellFrameId = 0;
     let floatingSwellLastFrame = 0;
+    let floatingPortFrameId = 0;
+    let pendingFloatingPortPoint = null;
     function connectionSwellStyle() {
     return window.DesktopPreferences?.state?.connectionSwellStyle === 'droplet'
       ? 'droplet'
@@ -459,12 +461,37 @@
   }
 
     function clearFloatingConnectionPort(exceptNodeId = '') {
+    if (!exceptNodeId && floatingPortFrameId) {
+      cancelAnimationFrame(floatingPortFrameId);
+      floatingPortFrameId = 0;
+      pendingFloatingPortPoint = null;
+    }
     document.querySelectorAll('.desk-node.is-port-proximity').forEach(nodeElement => {
       if (nodeElement.dataset.nodeId === exceptNodeId) return;
       nodeElement.classList.remove('is-port-proximity');
     });
     floatingSwellStates.forEach(state => {
       if (state.nodeElement.dataset.nodeId !== exceptNodeId) releaseFloatingSwell(state.nodeElement);
+    });
+  }
+
+    function scheduleFloatingConnectionPort(clientX, clientY) {
+    if (activeInteractionRef.current || contextMenuElRef.current?.classList.contains('is-open')) {
+      if (floatingPortFrameId) {
+        cancelAnimationFrame(floatingPortFrameId);
+        floatingPortFrameId = 0;
+        pendingFloatingPortPoint = null;
+      }
+      return;
+    }
+    pendingFloatingPortPoint = { x: clientX, y: clientY };
+    if (floatingPortFrameId) return;
+    floatingPortFrameId = requestAnimationFrame(() => {
+      floatingPortFrameId = 0;
+      const point = pendingFloatingPortPoint;
+      pendingFloatingPortPoint = null;
+      if (!point) return;
+      updateFloatingConnectionPort(point.x, point.y);
     });
   }
 
@@ -481,10 +508,30 @@
       clearFloatingConnectionPort();
       return;
     }
+    const worldRect = els.deskCanvasWorld?.getBoundingClientRect?.();
+    const canvasScale = worldRect && typeof DesktopState !== 'undefined'
+      ? Math.max(0.01, Number(DesktopState.state?.canvas?.scale) || 1)
+      : 0;
+    const approxMargin = FLOATING_PORT_TRACKING_MARGIN_PX + 24;
     let best = null;
     document.querySelectorAll('.desk-node--edge-handles[data-node-id]').forEach(nodeElement => {
       const floatingPort = nodeElement.querySelector('.desk-port--floating[data-edge-handle]');
       if (!floatingPort) return;
+      if (worldRect && canvasScale > 0) {
+        const nodeState = getNodeState(nodeElement.dataset.nodeId);
+        const stateWidth = Number(nodeState?.width) || 0;
+        const stateHeight = Number(nodeState?.height) || 0;
+        if (nodeState && stateWidth > 0 && stateHeight > 0) {
+          const approxLeft = worldRect.left + nodeState.x * canvasScale;
+          const approxTop = worldRect.top + nodeState.y * canvasScale;
+          if (
+            clientX < approxLeft - approxMargin
+            || clientX > approxLeft + stateWidth * canvasScale + approxMargin
+            || clientY < approxTop - approxMargin
+            || clientY > approxTop + stateHeight * canvasScale + approxMargin
+          ) return;
+        }
+      }
       const rect = nodeElement.getBoundingClientRect();
       if (
         clientX < rect.left - FLOATING_PORT_TRACKING_MARGIN_PX
@@ -551,6 +598,7 @@
       ensureNodeEdgeHandles,
       syncNodeEdgeStroke,
       clearFloatingConnectionPort,
+      scheduleFloatingConnectionPort,
       updateFloatingConnectionPort,
       getConnectionPortAnchor,
     });

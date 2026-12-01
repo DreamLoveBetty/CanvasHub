@@ -1537,4 +1537,9 @@ load order is unchanged; both changed scripts use `20261002-qwen21-vae1`.
 
 ## EasyColab MiniMax H3 独立画布节点（2026-11-23）
 
-`desktop-easycolab-h3-model.js` 拥有图像/视频节点 schema、`17k+5` 帧数对齐与连线策略；`desktop-easycolab-h3-api.js` 经认证接口访问 `/api/easycolab_h3/{catalog,upload,load_model,submit}` 与既有任务状态/取消接口；`desktop-canvas-easycolab-h3.js` 拥有 4 款 H3 模型参数展示、显存加载触发、画布连线素材上传、进度与结果回流；`desktop-easycolab-h3.css` 仅使用 `desk-` 类和既有画布 tokens。主提示词与图片/音频参考来自画布连线；EasyColab 密码保存在服务端设置中，不进入前端。加载顺序位于 `desktop-canvas.js` 之前，按 model → API → controller 装配。
+`desktop-easycolab-h3-model.js` 拥有图像/视频节点 schema、`17k+5` 帧数对齐与连线策略；`desktop-easycolab-h3-api.js` 经认证接口访问 `/api/easycolab_h3/{catalog,upload,download_model,load_model,unload_model,submit}` 与既有任务状态/取消接口；`desktop-canvas-easycolab-h3.js` 拥有 4 款 H3 模型参数展示、分段「下载权重 (x/y) → 加载模型 → 已就绪」触发与 2.5s 下载/加载实时进度轮询（含 8s 启动宽限窗口）、画布连线素材上传、进度与结果回流；`desktop-easycolab-h3.css` 仅使用 `desk-` 类和既有画布 tokens。主提示词与图片/音频参考来自画布连线；EasyColab 密码保存在服务端设置中，不进入前端。加载顺序位于 `desktop-canvas.js` 之前，按 model → API → controller 装配。
+
+### Google Colab 画布直连管理（2026-11-29）
+
+- `scripts/desktop-colab-api.js` 封装 `/api/colab/*` 认证请求；`scripts/desktop-colab-settings.js` 与 `styles/desktop-colab-settings.css` 提供「设置 → 第三方 → Google Colab 云端算力」卡片（OAuth 绑定、`~/.config/colab-cli/` 只读导入、多账号 CU 余额/占用刷新与切换解绑、GPU 偏好、持续抢卡/多账号竞速、部署日志、`关闭云端主机并释放实例`、`云端模型权重与显存` 四模型下载/加载/卸载/清空显存面板与实时进度条，以及可折叠外部兼容设置）；`desktop-settings.js` 注入 `DesktopEasyColabH3API` 并在设置工作台打开/切换分类时触发状态刷新、在关闭/离开时停止唤醒/模型轮询，搜索命中兼容项时自动展开兼容区。
+- `desktop-canvas-easycolab-h3.js` 扩展 MiniMax H3 节点状态栏与操作按钮：依据 `catalog.colab` 与 `catalog.model_states` 状态依次提供「唤醒 GPU / 取消唤醒 / 恢复连接」「下载权重 (x/y)」「加载模型」「释放」，并在直连期间展示实时 `CU/h` 消耗、下载/加载百分比与闲置倒计时；OAuth Token 与管理密码均仅保留在服务端。加载顺序位于 `desktop-canvas-easycolab-h3.js` / `desktop-settings.js` 之前，样式位于 `desktop-graphite.css` 之前，缓存键已记录于 `asset-versions.lock.json`。

@@ -485,6 +485,31 @@ def get_easycolab_config() -> dict[str, Any]:
     }
 
 
+COLAB_VALID_GPUS = ("G4", "H100", "A100", "L4", "T4")
+
+
+def get_colab_runtime_config() -> dict[str, Any]:
+    """CanvasHub-managed Google Colab GPU connection defaults."""
+    section = load_app_settings().get("colab") or {}
+    if not isinstance(section, dict):
+        section = {}
+    raw_gpu = _as_str(os.environ.get("COLAB_DEFAULT_GPU") or section.get("default_gpu") or "G4").upper()
+    default_gpu = raw_gpu if raw_gpu in COLAB_VALID_GPUS else "G4"
+    env_idle = os.environ.get("COLAB_IDLE_TIMEOUT_MINUTES")
+    idle_source = env_idle if env_idle not in (None, "") else section.get("idle_timeout_minutes")
+    idle_timeout_minutes = min(720, _as_int(idle_source, 20, minimum=0))
+    persistent_wake = _as_bool(section.get("persistent_wake"), True)
+    race_accounts = _as_bool(section.get("race_accounts"), False)
+    server_bundle_dir = _as_str(os.environ.get("COLAB_SERVER_BUNDLE_DIR") or section.get("server_bundle_dir"))
+    return {
+        "default_gpu": default_gpu,
+        "idle_timeout_minutes": idle_timeout_minutes,
+        "persistent_wake": persistent_wake,
+        "race_accounts": race_accounts,
+        "server_bundle_dir": server_bundle_dir,
+    }
+
+
 def get_comfy_config() -> dict[str, Any]:
     """Return ComfyUI connection settings with environment overrides."""
     settings = load_app_settings()

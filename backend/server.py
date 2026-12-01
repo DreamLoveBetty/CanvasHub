@@ -72,6 +72,7 @@ from .app_config import (
     get_chatgpt_pool_public_config,
     get_comfy_config,
     get_cyimg_config,
+    get_colab_runtime_config,
     get_easycolab_config,
     get_managed_codex_oauth_public_config,
     get_allowed_cors_origins,
@@ -122,6 +123,8 @@ from .routes.cyimg_routes import create_router as create_cyimg_router
 from .services.cyimg_generation import CyimgService
 from .routes.easycolab_h3_routes import create_router as create_easycolab_h3_router
 from .services.easycolab_h3_generation import EasyColabH3Service
+from .colab_runtime import ColabRuntimeManager
+from .routes.colab_runtime_routes import create_router as create_colab_runtime_router
 from .krea2.runtime import Runtime as Krea2Runtime
 from .krea2.service import Service as Krea2Service
 from .routes.krea2_routes import create_router as create_krea2_router
@@ -303,6 +306,13 @@ from .prompt_source_sync import (
     start_prompt_source_sync,
     stop_prompt_source_sync,
 )
+from .mio_archive import (
+    check_mio_archive_updates,
+    get_mio_archive_library,
+    get_mio_archive_sync_run,
+    start_mio_archive_sync,
+    stop_mio_archive_sync,
+)
 from .prompt_library import (
     ColorSchemeNotFoundError,
     delete_color_scheme,
@@ -380,6 +390,7 @@ from .services import prompt_pe as _domain_services_prompt_pe
 from .routes import prompt_routes as _domain_routes_prompt_routes
 
 from .routes import remote_source_routes as _domain_routes_remote_source_routes
+from .routes import mio_archive_routes as _domain_routes_mio_archive_routes
 from .routes import agent_routes as _domain_routes_agent_routes
 
 from .services import task_tracking as _domain_services_task_tracking
@@ -2183,7 +2194,7 @@ def _collect_system_diagnostics():
         PORT=PORT, SERVER_HOST=SERVER_HOST, TELEGRAM_AUTH_ALLOWED_IDS=TELEGRAM_AUTH_ALLOWED_IDS,
         TELEGRAM_AUTH_BOT_TOKEN=TELEGRAM_AUTH_BOT_TOKEN, _auth_enabled=_auth_enabled, _collect_chatgpt_pool_status=_collect_chatgpt_pool_status,
         _collect_comfy_workflows=_collect_comfy_workflows, _path_diagnostics=_path_diagnostics, archive_scan_roots=archive_scan_roots,
-        get_comfy_config=get_comfy_config, get_cyimg_config=get_cyimg_config, get_easycolab_config=get_easycolab_config, get_database_path=get_database_path,
+        get_comfy_config=get_comfy_config, get_cyimg_config=get_cyimg_config, get_colab_runtime_config=get_colab_runtime_config, get_easycolab_config=_get_effective_easycolab_config, get_database_path=get_database_path,
         get_gpt_provider_auth_status=get_gpt_provider_auth_status, get_managed_codex_oauth_status=get_managed_codex_oauth_status, get_miniapp_access_password=get_miniapp_access_password,
         get_nano_banana_api_base_url=get_nano_banana_api_base_url, get_nano_banana_api_key=get_nano_banana_api_key, get_prompt_skill_config=get_prompt_skill_config,
         get_server_config=get_server_config, get_storage_config=get_storage_config, get_telegram_config=get_telegram_config,
@@ -2206,7 +2217,7 @@ def _collect_system_settings():
     return _domain_services_system_settings._collect_system_settings(
         PORT=PORT, SERVER_HOST=SERVER_HOST, TELEGRAM_AUTH_ALLOWED_IDS=TELEGRAM_AUTH_ALLOWED_IDS,
         archive_scan_roots=archive_scan_roots, ensure_pinterest_auth_storage=ensure_pinterest_auth_storage, get_chatgpt_pool_public_config=get_chatgpt_pool_public_config,
-        get_comfy_config=get_comfy_config, get_cyimg_config=get_cyimg_config, get_easycolab_config=get_easycolab_config, get_database_path=get_database_path, get_gpt_provider_config=get_gpt_provider_config,
+        get_comfy_config=get_comfy_config, get_cyimg_config=get_cyimg_config, get_colab_runtime_config=get_colab_runtime_config, get_easycolab_config=_get_effective_easycolab_config, get_database_path=get_database_path, get_gpt_provider_config=get_gpt_provider_config,
         get_managed_codex_oauth_public_config=get_managed_codex_oauth_public_config, get_miniapp_access_password=get_miniapp_access_password, get_nano_banana_api_base_url=get_nano_banana_api_base_url,
         get_nano_banana_api_key=get_nano_banana_api_key, get_pinterest_browser_login_capability=get_pinterest_browser_login_capability, get_pinterest_config=get_pinterest_config,
         get_prompt_skill_config=get_prompt_skill_config, get_proxy_config=get_proxy_config, get_server_config=get_server_config,
@@ -2495,11 +2506,61 @@ _CYIMG_SERVICE = CyimgService(
     update_task_fields=update_task_fields, daily_output_dir=daily_output_dir,
     send_document=send_tg_document)
 _CYIMG_ROUTES = create_cyimg_router(_CYIMG_SERVICE)
+
+
+def _get_colab_proxies():
+    proxy_cfg = get_proxy_config() or {}
+    if proxy_cfg.get("enabled") and proxy_cfg.get("proxy_url"):
+        url = str(proxy_cfg["proxy_url"]).strip()
+        if url:
+            return {"http": url, "https": url}
+    return None
+
+
+def _is_easycolab_busy():
+    for task in get_all_tasks(limit=200):
+        if task.get("type") in {"easycolab-h3-image", "easycolab-h3-video"} and task.get("status") in {"queued", "running", "processing"}:
+            return True
+    return False
+
+
+_COLAB_RUNTIME_MANAGER = ColabRuntimeManager(
+    APP_DATA_DIR,
+    get_config=get_colab_runtime_config,
+    get_proxies=_get_colab_proxies,
+    is_busy=_is_easycolab_busy,
+)
+_COLAB_RUNTIME_ROUTES = create_colab_runtime_router(_COLAB_RUNTIME_MANAGER)
+
+
+def _get_effective_easycolab_config():
+    cfg = dict(get_easycolab_config() or {})
+    managed = _COLAB_RUNTIME_MANAGER.active_connection_config()
+    if managed is not None:
+        cfg["effective_base_url"] = managed["url"]
+        cfg["effective_password"] = managed["password"]
+        cfg["connection_source"] = "managed_colab"
+        cfg["managed_connected"] = True
+        cfg["managed_account"] = managed.get("account", "")
+        cfg["managed_gpu"] = managed.get("gpu", "")
+    else:
+        cfg["connection_source"] = (
+            "manual"
+            if cfg.get("base_url")
+            else ("local_session" if cfg.get("session_detected") else "none")
+        )
+        cfg["managed_connected"] = False
+        cfg["managed_account"] = ""
+        cfg["managed_gpu"] = ""
+    return cfg
+
+
 _EASYCOLAB_H3_SERVICE = EasyColabH3Service(
-    get_config=get_easycolab_config, create_task=create_task, get_task=get_task,
+    get_config=_get_effective_easycolab_config, create_task=create_task, get_task=get_task,
     get_all_tasks=get_all_tasks, update_task=update_task, update_task_status=update_task_status,
     update_task_fields=update_task_fields, daily_output_dir=daily_output_dir,
-    send_document=send_tg_document, probe_video_metadata=_probe_archive_video_metadata)
+    send_document=send_tg_document, probe_video_metadata=_probe_archive_video_metadata,
+    colab_runtime=_COLAB_RUNTIME_MANAGER)
 _EASYCOLAB_H3_ROUTES = create_easycolab_h3_router(_EASYCOLAB_H3_SERVICE)
 _KREA2_SERVICE = Krea2Service(
     APP_DATA_DIR / 'data' / 'krea2', APP_DATA_DIR / 'components' / 'krea2',
@@ -2790,6 +2851,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             return
         if _CYIMG_ROUTES.dispatch(self, 'GET', path):
             return
+        if _COLAB_RUNTIME_ROUTES.dispatch(self, 'GET', path):
+            return
         if _EASYCOLAB_H3_ROUTES.dispatch(self, 'GET', path):
             return
         if _KREA2_ROUTES.dispatch(self, 'GET', path):
@@ -2940,6 +3003,19 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             run_id = urllib.parse.unquote(path.split('/')[-1])
             self.handle_prompt_source_run(run_id)
+        elif path == '/api/mio-archive/library':
+            if not self.require_auth():
+                return
+            self.handle_mio_archive_library()
+        elif path == '/api/mio-archive/check-updates':
+            if not self.require_auth():
+                return
+            self.handle_mio_archive_check_updates()
+        elif path.startswith('/api/mio-archive/runs/'):
+            if not self.require_auth():
+                return
+            run_id = urllib.parse.unquote(path.split('/')[-1])
+            self.handle_mio_archive_run(run_id)
         elif path.startswith('/api/generation-runs/'):
             if not self.require_auth():
                 return
@@ -3092,6 +3168,8 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         if _POSE_CAPTURE_ROUTES.dispatch(self, 'POST', path):
             return
         if _CYIMG_ROUTES.dispatch(self, 'POST', path):
+            return
+        if _COLAB_RUNTIME_ROUTES.dispatch(self, 'POST', path):
             return
         if _EASYCOLAB_H3_ROUTES.dispatch(self, 'POST', path):
             return
@@ -3380,6 +3458,14 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             if not self.require_auth():
                 return
             self.handle_prompt_source_stop()
+        elif path == '/api/mio-archive/sync':
+            if not self.require_auth():
+                return
+            self.handle_mio_archive_sync()
+        elif path == '/api/mio-archive/stop':
+            if not self.require_auth():
+                return
+            self.handle_mio_archive_stop()
         elif path == '/api/tasks/batch':
             if not self.require_auth():
                 return
@@ -3741,6 +3827,26 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
     def handle_prompt_source_run(self, run_id):
         """查询远程提示词源同步任务。"""
         return _domain_routes_remote_source_routes.handle_prompt_source_run(self, run_id, get_prompt_source_run=get_prompt_source_run)
+
+    def handle_mio_archive_library(self):
+        """返回本地 Mio 设计档案索引。"""
+        return _domain_routes_mio_archive_routes.handle_mio_archive_library(self, get_mio_archive_library=get_mio_archive_library)
+
+    def handle_mio_archive_check_updates(self):
+        """检查 GitHub 公开源是否有 Mio 设计档案更新。"""
+        return _domain_routes_mio_archive_routes.handle_mio_archive_check_updates(self, check_mio_archive_updates=check_mio_archive_updates)
+
+    def handle_mio_archive_sync(self):
+        """启动 Mio 设计档案增量同步任务。"""
+        return _domain_routes_mio_archive_routes.handle_mio_archive_sync(self, start_mio_archive_sync=start_mio_archive_sync)
+
+    def handle_mio_archive_stop(self):
+        """停止正在运行的 Mio 设计档案同步任务。"""
+        return _domain_routes_mio_archive_routes.handle_mio_archive_stop(self, stop_mio_archive_sync=stop_mio_archive_sync)
+
+    def handle_mio_archive_run(self, run_id):
+        """查询 Mio 设计档案同步任务状态。"""
+        return _domain_routes_mio_archive_routes.handle_mio_archive_run(self, run_id, get_mio_archive_sync_run=get_mio_archive_sync_run)
 
     def handle_asset_set_post(self):
         """新建或更新图库候选集。"""
@@ -4464,6 +4570,8 @@ def run_server():
         init_db=init_db, init_layout_draft_store=init_layout_draft_store, init_prompt_library_store=init_prompt_library_store,
         recover_cyimg_tasks=_CYIMG_SERVICE.recover,
         recover_easycolab_h3_tasks=_EASYCOLAB_H3_SERVICE.recover,
+        recover_colab_runtime=_COLAB_RUNTIME_MANAGER.startup_recover,
+        shutdown_colab_runtime=_COLAB_RUNTIME_MANAGER.shutdown,
         recover_krea2_tasks=_KREA2_SERVICE.recover,
         recover_qwen21_tasks=_QWEN21_SERVICE.recover,
         recover_moss_tasks=_MOSS_SERVICE.recover,

@@ -535,6 +535,8 @@ def _provider_group(item: dict[str, Any]) -> str:
         return "moss"
     if raw.startswith("kandinsky_sr") or "kandinsky_sr" in provider_hint:
         return "kandinsky_sr"
+    if "easycolab_h3" in raw or "easycolab-h3" in raw or "easycolab_h3" in provider_hint or "easycolab-h3" in provider_hint:
+        return "easycolab_h3"
     ext_group = local_extensions.match_asset_provider_group(raw, provider_hint)
     if ext_group:
         return ext_group
@@ -559,6 +561,7 @@ def _provider_label(provider: str) -> str:
         "video_frame": "视频抽帧",
         "video_compose": "视频合成",
         "kandinsky_sr": "Kandinsky SR 2.0",
+        "easycolab_h3": "Colab H3",
     }.get(provider) or local_extensions.asset_provider_label(provider) or provider or "资产"
 
 
@@ -566,6 +569,15 @@ def _main_model_label(params: dict[str, Any], provider: str) -> str:
     explicit = str(params.get("main_model") or "").strip()
     if explicit:
         return explicit
+    if provider == "easycolab_h3":
+        model_id = str(params.get("model_id") or "").strip().lower()
+        model_label = str(params.get("model_label") or "").strip()
+        if model_id == "minimax_h3_image" or "h3-image" in model_label.lower():
+            return "Colab · H3-Image"
+        if model_label:
+            short = model_label.split("(", 1)[0].strip() or model_label
+            return short if short.lower().startswith("colab") else f"Colab · {short}"
+        return "Colab H3"
     if provider == "qwen21":
         base = str(params.get("base_model_name") or "").strip()
         return f"Qwen 2.1 · {base}" if base else "Qwen 2.1"
@@ -707,6 +719,8 @@ def _infer_archive_provider(path: Path, template: dict[str, Any] | None = None) 
         return "moss"
     if name.startswith("kandinsky_sr_"):
         return "kandinsky_sr"
+    if name.startswith("easycolab_h3_"):
+        return "easycolab_h3"
     if name.startswith(("gpt_", "gpt-edit", "gpt_edit", "gpt-image")):
         return "gpt"
     return "google"

@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import posixpath
 import re
 import threading
 import time
@@ -29,6 +30,102 @@ MAX_UPLOAD = 200 * 1024 * 1024
 MAX_STAGED_TOTAL_BYTES = 450 * 1024 * 1024
 MAX_OUTPUT = {"image": 64 * 1024 * 1024, "video": 512 * 1024 * 1024}
 
+_PROGRESS_BAR_MARKER = "─── 实时下载/采样进度流 ───"
+_DOWNLOAD_SPEED_RE = re.compile(r"(\d+(?:\.\d+)?\s*[KMGT]?i?B/s)", re.IGNORECASE)
+_CONSOLE_DL_BAR_RE = re.compile(
+    r"^(?P<name>[^:\r\n]+?):\s*(?P<pct>\d{1,3})%\|[^|]*\|\s*"
+    r"(?P<done>[\d.]+\s*(?:[KMGT](?:i?B)?|B))\s*/\s*(?P<total>[\d.]+\s*(?:[KMGT](?:i?B)?|B))\s*"
+    r"\[(?P<bracket>[^\]]*)\]",
+    re.IGNORECASE,
+)
+_ETA_IN_BRACKET_RE = re.compile(r"<([0-9:?hms]+)")
+_STEP_TOKEN_RE = re.compile(r"(\[\d+/\d+\])")
+_WEIGHT_FILE_TOKEN_RE = re.compile(r"([A-Za-z0-9._-]+\.(?:safetensors|bin|gguf|pt|pth|onnx))", re.IGNORECASE)
+
+
+def extract_console_download_telemetry(console_lines: Any, task_message: str = "") -> dict[str, str]:
+    """Parse latest download bar speed/bytes/ETA from Colab console_lines."""
+    if not isinstance(console_lines, (list, tuple)):
+        return {}
+    lines = [str(line or "").strip() for line in console_lines if str(line or "").strip()]
+    if not lines:
+        return {}
+
+    tail = lines
+    for idx in range(len(lines) - 1, -1, -1):
+        if _PROGRESS_BAR_MARKER in lines[idx]:
+            tail = lines[idx + 1 :]
+            break
+
+    msg_lower = str(task_message or "").lower()
+
+    # Prefer matches whose filename appears in task_message; otherwise latest bar overall.
+    def _best(candidates: list[str]) -> dict[str, str]:
+        matched: dict[str, str] = {}
+        latest: dict[str, str] = {}
+        for ln in candidates:
+            m = _CONSOLE_DL_BAR_RE.match(ln)
+            if not m:
+                continue
+            bracket = m.group("bracket") or ""
+            sp = _DOWNLOAD_SPEED_RE.search(bracket)
+            if not sp:
+                continue
+            raw_name = (m.group("name") or "").strip()
+            base_name = posixpath.basename(raw_name.replace("\\", "/")) or raw_name
+            eta_m = _ETA_IN_BRACKET_RE.search(bracket)
+            eta = eta_m.group(1) if eta_m else ""
+            if "?" in eta:
+                eta = ""
+            entry = {
+                "filename": base_name,
+                "pct": m.group("pct"),
+                "done": m.group("done"),
+                "total": m.group("total"),
+                "speed": sp.group(1).strip(),
+                "eta": eta,
+            }
+            latest = entry
+            if msg_lower and (base_name.lower() in msg_lower or raw_name.lower() in msg_lower):
+                matched = entry
+        return matched or latest
+
+    return _best(tail) or (_best(lines) if tail is not lines else {})
+
+
+def enrich_download_status_message(task_message: str, console_lines: Any = None) -> tuple[str, str]:
+    """Ensure active download message includes real-time speed when available."""
+    clean_msg = str(task_message or "").strip()
+    existing_speed = _DOWNLOAD_SPEED_RE.search(clean_msg)
+    if existing_speed:
+        return clean_msg, existing_speed.group(1).strip()
+
+    telemetry = extract_console_download_telemetry(console_lines, clean_msg)
+    speed = telemetry.get("speed") or ""
+    if not speed:
+        return clean_msg, ""
+
+    eta = telemetry.get("eta") or ""
+    eta_part = f" · 剩余 {eta}" if eta and not re.fullmatch(r"0+(?:s|:00)?", eta) else ""
+    base = clean_msg.rstrip(".。… ")
+    detail = f"({telemetry['done']}/{telemetry['total']} · {telemetry['pct']}% · {speed}{eta_part})"
+    combined = f"{base} {detail}" if base else detail
+    return combined, speed
+
+
+def download_log_replace_key(model_id: str, message: str) -> str:
+    """Build a stable per-file log replacement key so speed updates replace in-place."""
+    msg = str(message or "").strip()
+    step_m = _STEP_TOKEN_RE.search(msg)
+    if step_m:
+        token = step_m.group(1)
+    else:
+        file_m = _WEIGHT_FILE_TOKEN_RE.search(msg)
+        if not file_m:
+            return ""
+        token = file_m.group(1).lower()
+    return f"download:{model_id or 'model'}:{token}"
+
 
 class EasyColabH3Service:
     def __init__(
@@ -44,6 +141,7 @@ class EasyColabH3Service:
         daily_output_dir,
         send_document,
         probe_video_metadata=None,
+        colab_runtime=None,
     ):
         self.get_config = get_config
         self.create_task = create_task
@@ -55,9 +153,117 @@ class EasyColabH3Service:
         self.daily_output_dir = daily_output_dir
         self.send_document = send_document
         self.probe_video_metadata = probe_video_metadata
+        self.colab_runtime = colab_runtime
         self._uploads: dict[str, tuple[bytes, str, str, float]] = {}
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(4)
+        self._catalog_cache: tuple[str, float, dict[str, Any]] | None = None
+        self._reg_fail_until: dict[tuple[str, str], float] = {}
+        self._active_op_model_id: str = ""
+        self._active_op_kind: str = ""
+
+    def _invalidate_catalog_cache(self) -> None:
+        with self._lock:
+            self._catalog_cache = None
+
+    @staticmethod
+    def _model_short_label(model_id: str) -> str:
+        spec = MODEL_CATALOG.get(model_id) or {}
+        return str(spec.get("short_label") or spec.get("label") or model_id or "云端模型")
+
+    @staticmethod
+    def _looks_like_error_msg(text: str) -> bool:
+        return bool(
+            re.search(r"(失败|出错|错误|异常|超时|不足|error|failed|exception|denied|rejected)", str(text or ""), re.IGNORECASE)
+        )
+
+    def _log_colab_runtime(self, line: str, *, deduplicate: bool = True, replace_key: str = "") -> None:
+        if self.colab_runtime is None:
+            return
+        fn = getattr(self.colab_runtime, "append_runtime_log", None)
+        if not callable(fn):
+            return
+        try:
+            if replace_key:
+                try:
+                    fn(line, deduplicate=deduplicate, replace_key=replace_key)
+                    return
+                except TypeError:
+                    pass
+            fn(line, deduplicate=deduplicate)
+        except Exception:
+            pass
+
+    @classmethod
+    def _format_model_op_log(cls, kind: str, model_id: str, progress: float, message: str) -> str:
+        prefix = "[模型下载]" if kind == "download" else "[模型加载]"
+        pct = int(round(max(0.0, min(1.0, float(progress or 0.0))) * 100))
+        clean_msg = str(message or "").strip() or f"正在处理 {cls._model_short_label(model_id)}"
+        if pct > 0:
+            return f"{prefix} {pct}% · {clean_msg}"
+        return f"{prefix} {clean_msg}"
+
+    @staticmethod
+    def _registration_kwargs(model_id: str) -> dict[str, str]:
+        raw = MODEL_CATALOG.get(model_id, {}).get("cloud_registration")
+        if not isinstance(raw, dict):
+            return {}
+        return {
+            str(k): str(v)
+            for k, v in raw.items()
+            if k in {"repo_id", "include_pattern", "custom_name", "modality"} and v is not None
+        }
+
+    @staticmethod
+    def _is_model_loaded_status(model_id: str, status: dict[str, Any]) -> bool:
+        loaded_ids = list(status.get("loaded_model_ids") or [])
+        if model_id in loaded_ids:
+            return True
+        actual = str(status.get("selected_model_id") or "").strip()
+        if not actual or actual == model_id:
+            return bool(status.get("model_loaded"))
+        return False
+
+    def _resolve_model_status(
+        self,
+        client: Any,
+        effective_url: str,
+        model_id: str,
+        status: dict[str, Any],
+        *,
+        allow_register: bool = True,
+    ) -> tuple[dict[str, Any], bool]:
+        actual = str(status.get("selected_model_id") or "").strip()
+        if not actual or actual == model_id:
+            return status, True
+        reg = self._registration_kwargs(model_id) if allow_register else {}
+        if reg and hasattr(client, "select_model"):
+            key = (effective_url, model_id)
+            with self._lock:
+                cooldown = self._reg_fail_until.get(key, 0.0)
+            if time.monotonic() >= cooldown:
+                try:
+                    reg_status = client.select_model(model_id, **reg)
+                except Exception:
+                    with self._lock:
+                        self._reg_fail_until[key] = time.monotonic() + 60.0
+                    return status, False
+                if isinstance(reg_status, dict):
+                    reg_actual = str(reg_status.get("selected_model_id") or "").strip()
+                    if not reg_actual or reg_actual == model_id:
+                        with self._lock:
+                            self._reg_fail_until.pop(key, None)
+                        return reg_status, True
+                    with self._lock:
+                        self._reg_fail_until[key] = time.monotonic() + 60.0
+                    return reg_status, False
+                with self._lock:
+                    self._reg_fail_until[key] = time.monotonic() + 60.0
+        return status, False
+
+    def _touch_colab_activity(self) -> None:
+        if self.colab_runtime is not None:
+            self.colab_runtime.touch_activity()
 
     def _client(self, config: dict[str, Any] | None = None) -> EasyColabH3Client:
         cfg = config if config is not None else self.get_config()
@@ -80,56 +286,306 @@ class EasyColabH3Service:
             if total <= MAX_STAGED_TOTAL_BYTES:
                 break
 
-    def catalog(self) -> dict[str, Any]:
+    @staticmethod
+    def _model_disk_flags(status: dict[str, Any]) -> tuple[int, int, bool]:
+        dl = int(status.get("downloaded_count") or 0)
+        total = int(status.get("total_count") or 0)
+        all_dl = bool(status.get("all_downloaded")) or (total > 0 and dl >= total)
+        return dl, total, all_dl
+
+    def catalog(self, *, force: bool = False) -> dict[str, Any]:
         cfg = self.get_config()
         effective_url = str(cfg.get("effective_base_url") or cfg.get("base_url") or "").strip()
         configured = bool(effective_url)
+        colab_summary = self.colab_runtime.summary_for_node() if self.colab_runtime is not None else None
         result: dict[str, Any] = {
             "ok": True,
             "configured": configured,
             "connected": False,
             "base_url": effective_url,
             "session_detected": bool(cfg.get("session_detected")),
+            "connection_source": str(cfg.get("connection_source") or ("manual" if cfg.get("base_url") else ("local_session" if cfg.get("session_detected") else "none"))),
             "auto_load_model": bool(cfg.get("auto_load_model", True)),
             "loaded_model_ids": [],
+            "model_states": {},
             "gpu": {},
             "connection_error": "",
             "models": static_catalog_models(),
         }
+        if colab_summary is not None:
+            result["colab"] = colab_summary
         if not configured:
+            self._invalidate_catalog_cache()
             return result
+
+        if not force:
+            now = time.monotonic()
+            with self._lock:
+                cached = self._catalog_cache
+            if cached and cached[0] == effective_url and now < cached[1]:
+                snap = cached[2]
+                result["connected"] = bool(snap.get("connected"))
+                result["loaded_model_ids"] = list(snap.get("loaded_model_ids") or [])
+                result["model_states"] = {
+                    k: dict(v) for k, v in (snap.get("model_states") or {}).items()
+                }
+                result["gpu"] = dict(snap.get("gpu") or {})
+                if result["gpu"].get("is_downloading") or result["gpu"].get("is_loading_vram"):
+                    self._touch_colab_activity()
+                return result
+
         try:
-            status = self._client(cfg).status()
-            result["connected"] = True
-            result["loaded_model_ids"] = list(status.get("loaded_model_ids") or [])
-            result["gpu"] = {
-                "gpu_name": str(status.get("gpu_name") or ""),
-                "cuda_available": bool(status.get("cuda_available")),
-                "vram_free_gb": float(status.get("vram_free_gb") or 0.0),
-                "vram_total_gb": float(status.get("vram_total_gb") or 0.0),
-                "vram_used_gb": float(status.get("vram_used_gb") or 0.0),
-                "is_loading_vram": bool(status.get("is_loading_vram")),
-                "is_downloading": bool(status.get("is_downloading")),
-                "task_message": str(status.get("task_message") or "")[:200],
-                "current_model": str(status.get("current_model") or ""),
+            client = self._client(cfg)
+            base_status = client.status()
+            initial_selected = str(base_status.get("selected_model_id") or "").strip()
+            initial_working = bool(base_status.get("is_downloading") or base_status.get("is_loading_vram"))
+            latest = dict(base_status)
+            loaded_ids = list(base_status.get("loaded_model_ids") or [])
+            model_states: dict[str, dict[str, Any]] = {}
+            # Cloud /minimax_api/status mutates global SELECTED_MODEL_ID; poll sequentially
+            # and dynamically register builtin models missing from pinned cloud catalogs.
+            for mid in MODEL_CATALOG:
+                if initial_selected and mid == initial_selected and "total_count" in base_status:
+                    ms = base_status
+                    registered = True
+                else:
+                    try:
+                        ms = client.status(model_id=mid)
+                    except Exception:
+                        continue
+                    ms, registered = self._resolve_model_status(
+                        client, effective_url, mid, ms, allow_register=True
+                    )
+                if ms.get("loaded_model_ids") is not None:
+                    loaded_ids = list(ms.get("loaded_model_ids") or [])
+                latest = ms
+                if not registered:
+                    model_states[mid] = {
+                        "downloaded_count": 0,
+                        "total_count": 0,
+                        "all_downloaded": False,
+                        "model_loaded": mid in loaded_ids,
+                        "cloud_registered": False,
+                    }
+                    continue
+                dl, total, all_dl = self._model_disk_flags(ms)
+                model_states[mid] = {
+                    "downloaded_count": dl,
+                    "total_count": total,
+                    "all_downloaded": all_dl,
+                    "model_loaded": self._is_model_loaded_status(mid, ms),
+                    "cloud_registered": True,
+                }
+            latest_selected = str(latest.get("selected_model_id") or "").strip()
+            if initial_selected and latest_selected != initial_selected:
+                try:
+                    restored = client.status(model_id=initial_selected)
+                    if isinstance(restored, dict):
+                        latest = restored
+                        if restored.get("loaded_model_ids") is not None:
+                            loaded_ids = list(restored.get("loaded_model_ids") or [])
+                except Exception:
+                    pass
+            is_downloading = bool(latest.get("is_downloading"))
+            is_loading_vram = bool(latest.get("is_loading_vram"))
+            with self._lock:
+                prev_op_kind = self._active_op_kind
+                prev_op_model = self._active_op_model_id
+                if is_downloading or is_loading_vram:
+                    active_model_id = self._active_op_model_id or (
+                        initial_selected if initial_working else str(latest.get("selected_model_id") or initial_selected)
+                    )
+                    self._active_op_model_id = active_model_id
+                    self._active_op_kind = "download" if is_downloading else "load"
+                else:
+                    self._active_op_model_id = ""
+                    self._active_op_kind = ""
+                    active_model_id = str(latest.get("selected_model_id") or initial_selected)
+            raw_task_message = str(latest.get("task_message") or "")
+            download_speed_text = ""
+            if is_downloading:
+                enriched_msg, download_speed_text = enrich_download_status_message(
+                    raw_task_message,
+                    latest.get("console_lines"),
+                )
+            else:
+                enriched_msg = raw_task_message
+            gpu = {
+                "gpu_name": str(latest.get("gpu_name") or ""),
+                "cuda_available": bool(latest.get("cuda_available")),
+                "vram_free_gb": float(latest.get("vram_free_gb") or 0.0),
+                "vram_total_gb": float(latest.get("vram_total_gb") or 0.0),
+                "vram_used_gb": float(latest.get("vram_used_gb") or 0.0),
+                "ram_free_gb": float(latest.get("ram_free_gb") or 0.0),
+                "ram_total_gb": float(latest.get("ram_total_gb") or 0.0),
+                "ram_used_gb": float(latest.get("ram_used_gb") or 0.0),
+                "shm_free_gb": float(latest.get("shm_free_gb") or 0.0),
+                "shm_total_gb": float(latest.get("shm_total_gb") or 0.0),
+                "disk_free_gb": float(latest.get("disk_free_gb") or 0.0),
+                "disk_total_gb": float(latest.get("disk_total_gb") or 0.0),
+                "is_loading_vram": is_loading_vram,
+                "is_downloading": is_downloading,
+                "task_progress": float(latest.get("task_progress") or 0.0),
+                "task_message": enriched_msg[:240],
+                "download_speed_text": download_speed_text,
+                "current_model": str(latest.get("current_model") or ""),
+                "active_model_id": active_model_id,
+                "loaded_models_detail": list(latest.get("loaded_models_detail") or []),
             }
+            if gpu["is_downloading"] or gpu["is_loading_vram"]:
+                self._touch_colab_activity()
+                op_kind = "download" if gpu["is_downloading"] else "load"
+                rkey = download_log_replace_key(active_model_id, gpu["task_message"]) if op_kind == "download" else ""
+                self._log_colab_runtime(
+                    self._format_model_op_log(op_kind, active_model_id, gpu["task_progress"], gpu["task_message"]),
+                    deduplicate=True,
+                    replace_key=rkey,
+                )
+            elif prev_op_kind:
+                fin_mid = prev_op_model or active_model_id
+                fin_label = self._model_short_label(fin_mid)
+                raw_task_msg = gpu["task_message"].strip()
+                if self._looks_like_error_msg(raw_task_msg):
+                    prefix = "[模型下载]" if prev_op_kind == "download" else "[模型加载]"
+                    self._log_colab_runtime(f"{prefix} {raw_task_msg}", deduplicate=True)
+                elif prev_op_kind == "download":
+                    ms_fin = model_states.get(fin_mid) or {}
+                    dl_c = int(ms_fin.get("downloaded_count") or 0)
+                    tot_c = int(ms_fin.get("total_count") or 0)
+                    if ms_fin.get("all_downloaded"):
+                        cnt_txt = f"（{dl_c}/{tot_c}）" if tot_c > 0 else ""
+                        self._log_colab_runtime(f"[模型下载] {fin_label} 权重已下载完成{cnt_txt}", deduplicate=True)
+                    elif raw_task_msg and raw_task_msg != "就绪":
+                        self._log_colab_runtime(f"[模型下载] {raw_task_msg}", deduplicate=True)
+                else:
+                    if fin_mid and fin_mid in loaded_ids:
+                        vram_note = f"（剩余显存 {gpu['vram_free_gb']:.1f} GB）" if gpu["vram_total_gb"] > 0 else ""
+                        self._log_colab_runtime(f"[模型加载] {fin_label} 已加载到显存{vram_note}", deduplicate=True)
+                    elif raw_task_msg and raw_task_msg != "就绪":
+                        self._log_colab_runtime(f"[模型加载] {raw_task_msg}", deduplicate=True)
+            if self.colab_runtime is not None:
+                result["colab"] = self.colab_runtime.summary_for_node()
+            result["connected"] = True
+            result["loaded_model_ids"] = loaded_ids
+            result["model_states"] = model_states
+            result["gpu"] = gpu
+            ttl = 0.9 if gpu["is_downloading"] else (1.5 if gpu["is_loading_vram"] else 4.0)
+            snapshot = {
+                "connected": True,
+                "loaded_model_ids": list(loaded_ids),
+                "model_states": {k: dict(v) for k, v in model_states.items()},
+                "gpu": dict(gpu),
+            }
+            with self._lock:
+                self._catalog_cache = (effective_url, time.monotonic() + ttl, snapshot)
         except Exception as exc:
+            self._invalidate_catalog_cache()
             result["connection_error"] = str(exc)[:300]
         return result
+
+    def download_model(self, model_id: str) -> dict[str, Any]:
+        mid = str(model_id or "").strip()
+        if mid not in MODEL_CATALOG:
+            raise ValueError("不支持的 Colab MiniMax H3 模型")
+        self._touch_colab_activity()
+        cfg = self.get_config()
+        reg = self._registration_kwargs(mid)
+        client = self._client(cfg)
+        status = client.download_model(mid, **reg) if reg else client.download_model(mid)
+        actual = str(status.get("selected_model_id") or "").strip()
+        if actual and actual != mid:
+            raise RuntimeError(
+                f"云端未识别模型 {mid}（实际返回 {actual}），已阻止误操作其他模型；若刚新增本地模型扩展，请先在 Colab 设置点击「无损探测恢复」热更新云端扩展（保留 GPU 与已有权重）"
+            )
+        dl, total, all_dl = self._model_disk_flags(status)
+        label = self._model_short_label(mid)
+        if all_dl and not status.get("is_downloading"):
+            with self._lock:
+                self._active_op_model_id = ""
+                self._active_op_kind = ""
+            self._log_colab_runtime(f"[模型下载] {label} 权重已全部就绪（{dl}/{total}）")
+        else:
+            with self._lock:
+                self._active_op_model_id = mid
+                self._active_op_kind = "download"
+            self._log_colab_runtime(f"[模型下载] 开始下载 {label} 权重（当前 {dl}/{total}）...")
+        self._invalidate_catalog_cache()
+        default_msg = "模型权重已就绪" if all_dl else "已开始在云端下载模型权重"
+        return {
+            "ok": True,
+            "model_id": mid,
+            "selected_model_id": actual or mid,
+            "downloaded_count": dl,
+            "total_count": total,
+            "all_downloaded": all_dl,
+            "is_downloading": bool(status.get("is_downloading")),
+            "is_loading_vram": bool(status.get("is_loading_vram")),
+            "task_progress": float(status.get("task_progress") or 0.0),
+            "loaded_model_ids": list(status.get("loaded_model_ids") or []),
+            "message": str(status.get("task_message") or default_msg)[:200],
+        }
 
     def load_model(self, model_id: str) -> dict[str, Any]:
         mid = str(model_id or "").strip()
         if mid not in MODEL_CATALOG:
             raise ValueError("不支持的 EasyColab MiniMax H3 模型")
+        self._touch_colab_activity()
         cfg = self.get_config()
-        status = self._client(cfg).load_model(mid)
+        reg = self._registration_kwargs(mid)
+        client = self._client(cfg)
+        status = client.load_model(mid, **reg) if reg else client.load_model(mid)
+        actual = str(status.get("selected_model_id") or "").strip()
+        if actual and actual != mid:
+            raise RuntimeError(
+                f"云端未识别模型 {mid}（实际返回 {actual}），已阻止误操作其他模型；若刚新增本地模型扩展，请先在 Colab 设置点击「无损探测恢复」热更新云端扩展（保留 GPU 与已有权重）"
+            )
+        is_loaded = self._is_model_loaded_status(mid, status)
+        label = self._model_short_label(mid)
+        if is_loaded and not status.get("is_loading_vram"):
+            with self._lock:
+                self._active_op_model_id = ""
+                self._active_op_kind = ""
+            self._log_colab_runtime(f"[模型加载] {label} 已在云端显存中")
+        else:
+            with self._lock:
+                self._active_op_model_id = mid
+                self._active_op_kind = "load"
+            self._log_colab_runtime(f"[模型加载] 开始加载 {label} 至云端显存...")
+        self._invalidate_catalog_cache()
+        dl, total, all_dl = self._model_disk_flags(status)
         return {
             "ok": True,
             "model_id": mid,
-            "model_loaded": bool(status.get("model_loaded")),
+            "selected_model_id": actual or mid,
+            "model_loaded": is_loaded,
             "is_loading_vram": bool(status.get("is_loading_vram")),
+            "is_downloading": bool(status.get("is_downloading")),
+            "task_progress": float(status.get("task_progress") or 0.0),
+            "downloaded_count": dl,
+            "total_count": total,
+            "all_downloaded": all_dl,
             "loaded_model_ids": list(status.get("loaded_model_ids") or []),
             "message": str(status.get("task_message") or "已请求 EasyColab 加载模型到显存")[:200],
+        }
+
+    def unload_model(self, model_id: str = "") -> dict[str, Any]:
+        mid = str(model_id or "").strip()
+        if mid and mid not in MODEL_CATALOG:
+            raise ValueError("不支持的 Colab MiniMax H3 模型")
+        self._touch_colab_activity()
+        cfg = self.get_config()
+        status = self._client(cfg).unload_model(mid)
+        self._invalidate_catalog_cache()
+        default_msg = "已从显存卸载模型" if mid else "已清空显存中的模型"
+        msg = str(status.get("task_message") or default_msg)[:200]
+        self._log_colab_runtime(f"[模型卸载] {msg}")
+        return {
+            "ok": True,
+            "model_id": mid,
+            "loaded_model_ids": list(status.get("loaded_model_ids") or []),
+            "vram_free_gb": float(status.get("vram_free_gb") or 0.0),
+            "vram_total_gb": float(status.get("vram_total_gb") or 0.0),
+            "message": msg,
         }
 
     def upload(self, content: bytes, filename: str, mime: str) -> dict[str, Any]:
@@ -362,6 +818,8 @@ class EasyColabH3Service:
             if len(images_b64) >= 2:
                 payload["last_frame_base64"] = images_b64[1]
             if images_b64:
+                if task_mode == "i2i_edit":
+                    payload["ref_images_base64"] = images_b64
                 public_params["reference_image_count"] = len(images_b64)
 
         return kind, prompt, spec, payload, public_params
@@ -383,11 +841,13 @@ class EasyColabH3Service:
         if not self._slots.acquire(blocking=False):
             raise RuntimeError("EasyColab H3 并发任务已满，请稍后再试")
         local_id = "easycolab_h3_" + uuid.uuid4().hex
+        main_model = "Colab · H3-Image" if spec["id"] == "minimax_h3_image" else f"Colab · {spec['short_label']}"
         params: dict[str, Any] = {
             "provider": "easycolab_h3",
             "kind": kind,
             "model_id": spec["id"],
             "model_label": spec["label"],
+            "main_model": main_model,
             "parameters": public_params,
             "width": public_params.get("width"),
             "height": public_params.get("height"),
@@ -421,37 +881,136 @@ class EasyColabH3Service:
         *,
         auto_load: bool,
         deadline: float,
+        effective_url: str = "",
     ) -> None:
         status = client.status(model_id=model_id, touch=True)
-        loaded_ids = list(status.get("loaded_model_ids") or [])
-        if model_id in loaded_ids or bool(status.get("model_loaded")):
+        if self._is_model_loaded_status(model_id, status):
+            return
+        status, registered = self._resolve_model_status(
+            client, effective_url or str(getattr(client, "base_url", "") or ""), model_id, status, allow_register=True
+        )
+        if not registered:
+            raise RuntimeError(f"云端未能注册或识别模型 {model_id}，请检查 Colab 网络与 HuggingFace 连通性")
+        if self._is_model_loaded_status(model_id, status):
             return
         if not auto_load:
-            raise RuntimeError(f"EasyColab 尚未加载模型 {model_id} 到显存，请先点击「加载模型」或开启自动加载")
-        total_count = int(status.get("total_count") or 0)
-        downloaded_count = int(status.get("downloaded_count") or 0)
-        if total_count > 0 and downloaded_count < total_count:
-            raise RuntimeError(
-                f"EasyColab 尚未完成 {model_id} 权重下载（已就绪 {downloaded_count}/{total_count}），请先在 EasyColab 下载权重"
-            )
+            raise RuntimeError(f"云端尚未加载模型 {model_id} 到显存，请先点击「加载模型」或开启自动加载")
+        reg = self._registration_kwargs(model_id)
+        downloaded_count, total_count, all_downloaded = self._model_disk_flags(status)
+        if total_count > 0 and not all_downloaded:
+            self._invalidate_catalog_cache()
+            if not status.get("is_downloading"):
+                self.update_task_status(
+                    task_id,
+                    "queued",
+                    f"正在云端下载 {model_id} 权重（{downloaded_count}/{total_count}）",
+                    stage="downloading_model",
+                    progress=3,
+                )
+                self._log_colab_runtime(
+                    f"[模型下载] 开始下载 {self._model_short_label(model_id)} 权重（当前 {downloaded_count}/{total_count}）...",
+                    deduplicate=True,
+                )
+                dl_res = client.download_model(model_id, **reg) if reg else client.download_model(model_id)
+                dl_actual = str(dl_res.get("selected_model_id") or "").strip()
+                if dl_actual and dl_actual != model_id:
+                    raise RuntimeError(f"云端未识别模型 {model_id}（实际返回 {dl_actual}），已阻止误下载其他模型")
+                with self._lock:
+                    self._active_op_model_id = model_id
+                    self._active_op_kind = "download"
+            while time.monotonic() < deadline:
+                if (self.get_task(task_id) or {}).get("status") == "canceled":
+                    return
+                self._touch_colab_activity()
+                current = client.status(model_id=model_id, touch=True)
+                actual = str(current.get("selected_model_id") or "").strip()
+                if actual and actual != model_id:
+                    raise RuntimeError(f"云端未识别模型 {model_id}（实际返回 {actual}），请检查模型注册状态")
+                c_dl, c_total, c_all = self._model_disk_flags(current)
+                if c_all:
+                    status = current
+                    with self._lock:
+                        self._active_op_kind = ""
+                        self._active_op_model_id = ""
+                    self._invalidate_catalog_cache()
+                    self._log_colab_runtime(
+                        f"[模型下载] {self._model_short_label(model_id)} 权重已下载完成（{c_dl}/{c_total}）",
+                        deduplicate=True,
+                    )
+                    break
+                raw_prog = float(current.get("task_progress") or 0.0)
+                prog = int(max(3, min(12, round(3 + raw_prog * 9))))
+                raw_msg = str(current.get("task_message") or f"正在云端下载 {model_id} 权重（{c_dl}/{c_total}）")
+                msg, _speed = enrich_download_status_message(raw_msg, current.get("console_lines"))
+                msg = msg[:240]
+                self.update_task_status(task_id, "queued", msg, stage="downloading_model", progress=prog)
+                self._log_colab_runtime(
+                    self._format_model_op_log("download", model_id, raw_prog, msg),
+                    deduplicate=True,
+                    replace_key=download_log_replace_key(model_id, msg),
+                )
+                if not current.get("is_downloading"):
+                    detail = str(current.get("task_message") or "").strip()
+                    suffix = f"：{detail}" if detail and detail != "就绪" else ""
+                    raise RuntimeError(
+                        f"云端未能完成 {model_id} 权重下载（已就绪 {c_dl}/{c_total}）{suffix}"
+                    )
+                time.sleep(3)
+            else:
+                raise RuntimeError(f"等待云端下载 {model_id} 权重超时")
+
+        if (self.get_task(task_id) or {}).get("status") == "canceled":
+            return
+        if self._is_model_loaded_status(model_id, status):
+            return
+
         if not status.get("is_loading_vram"):
+            self._touch_colab_activity()
+            self._invalidate_catalog_cache()
             self.update_task_status(
-                task_id, "queued", f"正在请求 EasyColab 加载 {model_id} 到显存", stage="loading_model", progress=5
+                task_id, "queued", f"正在请求云端加载 {model_id} 到显存", stage="loading_model", progress=13
             )
-            client.load_model(model_id)
+            self._log_colab_runtime(
+                f"[模型加载] 开始加载 {self._model_short_label(model_id)} 至云端显存...",
+                deduplicate=True,
+            )
+            ld_res = client.load_model(model_id, **reg) if reg else client.load_model(model_id)
+            ld_actual = str(ld_res.get("selected_model_id") or "").strip()
+            if ld_actual and ld_actual != model_id:
+                raise RuntimeError(f"云端未识别模型 {model_id}（实际返回 {ld_actual}），已阻止误加载其他模型")
+            with self._lock:
+                self._active_op_model_id = model_id
+                self._active_op_kind = "load"
         while time.monotonic() < deadline:
             if (self.get_task(task_id) or {}).get("status") == "canceled":
                 return
+            self._touch_colab_activity()
             current = client.status(model_id=model_id, touch=True)
-            if model_id in list(current.get("loaded_model_ids") or []) or bool(current.get("model_loaded")):
+            if self._is_model_loaded_status(model_id, current):
+                with self._lock:
+                    self._active_op_kind = ""
+                    self._active_op_model_id = ""
+                self._invalidate_catalog_cache()
+                self._log_colab_runtime(
+                    f"[模型加载] {self._model_short_label(model_id)} 已加载到显存",
+                    deduplicate=True,
+                )
                 return
-            msg = str(current.get("task_message") or "正在加载模型到 EasyColab 显存")[:200]
-            prog = int(max(5, min(20, round(float(current.get("task_progress") or 0.1) * 20))))
+            actual = str(current.get("selected_model_id") or "").strip()
+            if actual and actual != model_id:
+                raise RuntimeError(f"云端未识别模型 {model_id}（实际返回 {actual}），已中止加载显存")
+            raw_ld_prog = float(current.get("task_progress") or 0.0)
+            msg = str(current.get("task_message") or "正在加载模型到云端显存")[:200]
+            prog = int(max(13, min(20, round(13 + float(current.get("task_progress") or 0.1) * 7))))
             self.update_task_status(task_id, "queued", msg, stage="loading_model", progress=prog)
+            self._log_colab_runtime(
+                self._format_model_op_log("load", model_id, raw_ld_prog, msg),
+                deduplicate=True,
+            )
             if not current.get("is_loading_vram"):
-                raise RuntimeError(msg or f"EasyColab 未能将 {model_id} 加载到显存")
+                raise RuntimeError(msg or f"云端未能将 {model_id} 加载到显存")
             time.sleep(3)
-        raise RuntimeError("等待 EasyColab 加载模型到显存超时")
+        raise RuntimeError("等待云端加载模型到显存超时")
 
     @staticmethod
     def _result_items(payload: dict[str, Any]) -> list[dict[str, Any]]:
@@ -521,14 +1080,35 @@ class EasyColabH3Service:
             paths.append(path)
         return paths
 
-    def _update_video_metadata(self, task_id: str, primary_path: Path, payload: dict[str, Any]) -> None:
+    def _update_result_metadata(
+        self,
+        task_id: str,
+        kind: str,
+        primary_path: Path,
+        payload: dict[str, Any],
+        *,
+        model_load_seconds: float | None = None,
+        archive_seconds: float | None = None,
+    ) -> dict[str, Any]:
         task = self.get_task(task_id) or {}
         params = dict(task.get("params") or {})
-        if payload.get("seed") is not None:
-            params["seed"] = payload.get("seed")
-        if payload.get("elapsed") is not None:
-            params["elapsed_seconds"] = payload.get("elapsed")
-        if callable(self.probe_video_metadata):
+        completed = payload.get("completed_videos") if isinstance(payload.get("completed_videos"), list) else []
+        first_item = next((entry for entry in completed if isinstance(entry, dict)), {})
+        seed = payload.get("seed")
+        if seed is None:
+            seed = first_item.get("seed")
+        if seed is not None:
+            params["seed"] = seed
+        elapsed = payload.get("elapsed")
+        if elapsed is None:
+            elapsed = first_item.get("elapsed")
+        if elapsed is not None:
+            params["elapsed_seconds"] = elapsed
+        if model_load_seconds is not None and float(model_load_seconds) >= 0.5:
+            params["model_load_seconds"] = round(float(model_load_seconds), 1)
+        if archive_seconds is not None and float(archive_seconds) >= 0.1:
+            params["archive_seconds"] = round(float(archive_seconds), 1)
+        if kind == "video" and callable(self.probe_video_metadata):
             try:
                 meta = self.probe_video_metadata(primary_path) or {}
                 for key in ("width", "height", "fps", "duration_seconds", "video_size_bytes"):
@@ -537,6 +1117,42 @@ class EasyColabH3Service:
             except Exception:
                 pass
         self.update_task_fields(task_id, params=json.dumps(params, ensure_ascii=False))
+        return params
+
+    def _update_video_metadata(self, task_id: str, primary_path: Path, payload: dict[str, Any]) -> None:
+        self._update_result_metadata(task_id, "video", primary_path, payload)
+
+    @staticmethod
+    def _completion_progress_text(
+        params: dict[str, Any],
+        *,
+        telegram_sent: bool = False,
+    ) -> str:
+        parts: list[str] = []
+        elapsed = params.get("elapsed_seconds")
+        if elapsed is not None:
+            try:
+                parts.append(f"云端推理 {float(elapsed):.1f}s")
+            except (TypeError, ValueError):
+                pass
+        load_sec = params.get("model_load_seconds")
+        if load_sec is not None:
+            try:
+                if float(load_sec) >= 1.0:
+                    parts.append(f"模型加载 {float(load_sec):.1f}s")
+            except (TypeError, ValueError):
+                pass
+        arch_sec = params.get("archive_seconds")
+        if arch_sec is not None:
+            try:
+                if float(arch_sec) >= 0.1:
+                    parts.append(f"下载归档 {float(arch_sec):.1f}s")
+            except (TypeError, ValueError):
+                pass
+        timing_suffix = f"（{'，'.join(parts)}）" if parts else ""
+        if telegram_sent:
+            return f"Colab MiniMax H3 生成完成，已发送 Telegram{timing_suffix}"
+        return f"Colab MiniMax H3 生成完成{timing_suffix or '，原始文件已归档'}"
 
     def run(self, task_id: str, body: dict[str, Any] | None = None) -> None:
         try:
@@ -545,21 +1161,29 @@ class EasyColabH3Service:
                 return
             cfg = self.get_config()
             client = self._client(cfg)
+            if self.colab_runtime is not None:
+                self.colab_runtime.touch_activity()
             timeout_seconds = int(cfg.get("task_timeout_seconds") or 3600)
             deadline = time.monotonic() + timeout_seconds
             remote_job_id = str((task.get("params") or {}).get("remote_job_id") or "").strip()
+            model_load_seconds: float | None = None
 
             if not remote_job_id:
                 if body is None:
                     raise RuntimeError("服务重启时 EasyColab 提交结果未确认，请重新提交任务")
                 model_id = str(body.get("model_id") or "")
+                load_start = time.monotonic()
                 self._ensure_model_loaded(
                     task_id,
                     client,
                     model_id,
                     auto_load=bool(cfg.get("auto_load_model", True)),
                     deadline=deadline,
+                    effective_url=str(cfg.get("effective_base_url") or cfg.get("base_url") or "").strip(),
                 )
+                raw_load_elapsed = round(time.monotonic() - load_start, 1)
+                if raw_load_elapsed > 0:
+                    model_load_seconds = raw_load_elapsed
                 if (self.get_task(task_id) or {}).get("status") == "canceled":
                     return
                 self.update_task_status(task_id, "queued", "正在提交到 EasyColab", stage="submitting", progress=22)
@@ -569,6 +1193,8 @@ class EasyColabH3Service:
 
             failures = 0
             while time.monotonic() < deadline:
+                if self.colab_runtime is not None:
+                    self.colab_runtime.touch_activity()
                 if (self.get_task(task_id) or {}).get("status") == "canceled":
                     try:
                         client.cancel()
@@ -594,11 +1220,20 @@ class EasyColabH3Service:
                         task_id, "queued", "正在下载并归档 EasyColab 原始结果", stage="archiving", progress=94
                     )
                     task = self.get_task(task_id) or task
+                    kind = str((task.get("params") or {}).get("kind") or "video")
+                    archive_start = time.monotonic()
                     paths = self._archive(task_id, task, result, client)
+                    archive_seconds = round(time.monotonic() - archive_start, 1)
                     if (self.get_task(task_id) or {}).get("status") == "canceled":
                         return
-                    if (task.get("params") or {}).get("kind") == "video":
-                        self._update_video_metadata(task_id, paths[0], result)
+                    merged_params = self._update_result_metadata(
+                        task_id,
+                        kind,
+                        paths[0],
+                        result,
+                        model_load_seconds=model_load_seconds,
+                        archive_seconds=archive_seconds,
+                    )
                     names = [p.name for p in paths]
                     self.update_task(
                         task_id,
@@ -607,7 +1242,7 @@ class EasyColabH3Service:
                         result_files=json.dumps(names, ensure_ascii=False),
                         stage="done",
                         progress=100,
-                        progress_text="EasyColab MiniMax H3 生成完成，原始文件已归档",
+                        progress_text=self._completion_progress_text(merged_params, telegram_sent=False),
                     )
                     if (task.get("params") or {}).get("telegram_enabled"):
                         try:
@@ -619,7 +1254,7 @@ class EasyColabH3Service:
                                 "succeeded",
                                 result_file=names[0],
                                 stage="done",
-                                progress_text="EasyColab MiniMax H3 生成完成，已发送 Telegram",
+                                progress_text=self._completion_progress_text(merged_params, telegram_sent=True),
                             )
                         except Exception as exc:
                             self.update_task(
@@ -631,7 +1266,10 @@ class EasyColabH3Service:
                             )
                     if (task.get("params") or {}).get("auto_sleep"):
                         try:
-                            client.disconnect()
+                            if cfg.get("connection_source") == "managed_colab" and self.colab_runtime is not None:
+                                self.colab_runtime.stop_runtime(scope="current")
+                            else:
+                                client.disconnect()
                         except Exception:
                             pass
                     return

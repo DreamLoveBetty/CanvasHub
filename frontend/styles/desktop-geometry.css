@@ -131,15 +131,6 @@ body.desk-app .desk-theme-ripple-edge {
   pointer-events: none;
 }
 
-/* Holds the snapshot reveal's SVG filter; takes no space in the page. */
-body.desk-app .desk-theme-ripple-filter {
-  position: fixed;
-  width: 0;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
 /* Shared panel/card geometry. Image-group geometry remains component-owned. */
 body.desk-app[data-theme] :is(.desk-gallery, .desk-settings, .desk-prompt-library) {
   border-radius: var(--desk-radius-panel);
@@ -1298,6 +1289,10 @@ body.desk-app[data-theme] .desk-prompt-library__syntax {
   font-size: var(--desk-font-size-caption);
 }
 
+body.desk-app[data-theme] .desk-prompt-library__tabs button {
+  letter-spacing: 0.04em;
+}
+
 body.desk-app[data-theme] .desk-prompt-library__header-actions button {
   width: var(--desk-control-height-sm);
   height: var(--desk-control-height-sm);
@@ -1702,13 +1697,18 @@ body.desk-app[data-theme] .desk-settings__header {
 }
 
 body.desk-app[data-theme] .desk-settings__title h2 {
+  font-family: var(--desk-font-family-serif);
   font-size: var(--desk-font-size-panel-title);
-  font-weight: var(--desk-font-weight-semibold);
-  line-height: 1.1;
+  font-weight: var(--desk-font-weight-medium);
+  letter-spacing: 0.04em;
+  line-height: 1.15;
 }
 
 body.desk-app[data-theme] .desk-settings__version {
+  font-family: var(--desk-font-family-mono);
   font-size: var(--desk-font-size-micro);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
 }
 
 body.desk-app[data-theme] .desk-settings :is(.desk-settings-tabs, .desk-segment) {

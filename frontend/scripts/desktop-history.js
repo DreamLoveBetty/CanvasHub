@@ -4,6 +4,7 @@
   let galleryView = 'images';
   let loraGallery = null;
   let audioGallery = null;
+  let mioGallery = null;
   let galleryFilter = 'all';
   let galleryQuery = '';
   let galleryTag = '';
@@ -296,6 +297,14 @@
       || providerLabel(asset)
       || '未知模型'
     );
+    if (providerGroup(asset) === 'easycolab_h3') {
+      const modelId = String(params.model_id || '').toLowerCase();
+      if (!rawLabel || ['google', '图片', '未知模型'].includes(rawLabel.toLowerCase())) {
+        return modelId === 'minimax_h3_image' ? 'Colab · H3-Image' : 'Colab H3';
+      }
+      if (rawLabel === 'Colab H3' && modelId === 'minimax_h3_image') return 'Colab · H3-Image';
+      return rawLabel;
+    }
     if (providerGroup(asset) === 'qwen21') {
       if (!rawLabel || ['google', '图片', '未知模型'].includes(rawLabel.toLowerCase())) return 'Qwen 2.1';
       return rawLabel.toLowerCase().startsWith('qwen') ? rawLabel : `Qwen 2.1 · ${rawLabel}`;
@@ -384,6 +393,10 @@
       || (finishedAt >= startedAt && startedAt > 0 ? finishedAt - startedAt : 0)
       || 0
     );
+    const rawProvider = String(asset?.providerLabel || asset?.provider_label || '').trim();
+    const resolvedProviderLabel = (providerGroup(asset) === 'easycolab_h3' && (!rawProvider || rawProvider.toLowerCase() === 'google'))
+      ? 'Colab H3'
+      : (rawProvider || providerLabel(asset));
     return {
       ...asset,
       id,
@@ -396,7 +409,7 @@
       imageUrls: uniqueImageUrls,
       imageCount: uniqueImageUrls.length,
       archiveRelPath: asset?.archiveRelPath || asset?.archive_rel_path || '',
-      providerLabel: asset?.providerLabel || asset?.provider_label || providerLabel(asset),
+      providerLabel: resolvedProviderLabel,
       createdAt: asset?.createdAt || asset?.created_at || asset?.timestamp || 0,
       updatedAt: asset?.updatedAt || asset?.updated_at || 0,
       startedAt,
@@ -1174,10 +1187,20 @@
     const provider = String(typeof itemOrType === 'string' ? '' : (
       itemOrType?.provider || itemOrType?.params?.provider || ''
     )).toLowerCase();
+    const file = String(typeof itemOrType === 'string' ? '' : (itemOrType?.file || '')).toLowerCase();
     if (type.includes('krea2') || provider.includes('krea2')) return 'krea2';
     if (type.includes('qwen21') || provider.includes('qwen-image-2.1')) return 'qwen21';
     if (type.startsWith('moss') || provider.startsWith('moss')) return 'moss';
     if (type.includes('kandinsky_sr') || provider.includes('kandinsky_sr')) return 'kandinsky_sr';
+    if (
+      type.includes('easycolab_h3')
+      || type.includes('easycolab-h3')
+      || provider.includes('easycolab_h3')
+      || provider.includes('easycolab-h3')
+      || file.startsWith('easycolab_h3_')
+    ) {
+      return 'easycolab_h3';
+    }
     if (type.includes('pinterest') || itemOrType?.provider === 'pinterest') return 'pinterest';
     const extGroup = window.DesktopLocalExtensions?.matchHistoryProvider?.(type, provider, itemOrType);
     if (extGroup) return extGroup;
@@ -1195,6 +1218,7 @@
       qwen21: 'Qwen 2.1',
       moss: 'MOSS',
       kandinsky_sr: 'Kandinsky SR 2.0',
+      easycolab_h3: 'Colab H3',
       gpt: 'GPT',
       google: 'Google',
       comfy: 'Comfy',
@@ -1630,7 +1654,7 @@
       if (galleryFilter === 'selected' && !selectedGalleryIds.has(asset.id)) return false;
       if (galleryFilter === 'favorite' && !asset.favorite) return false;
       if (galleryFilter === 'hidden' && !asset.hidden) return false;
-      if (['gpt', 'google', 'comfy', 'layout'].includes(galleryFilter) && asset.provider !== galleryFilter) return false;
+      if (['gpt', 'google', 'comfy', 'layout', 'easycolab_h3'].includes(galleryFilter) && asset.provider !== galleryFilter) return false;
       if (!galleryFacets.matches(asset)) return false;
       if (tagQuery && !parseTags(asset.tags).some(tag => tag.toLowerCase().includes(tagQuery))) return false;
       if (!query) return true;
@@ -1671,7 +1695,7 @@
       if (galleryFilter === 'selected' && !assets.some(asset => selectedGalleryIds.has(asset.id))) return false;
       if (galleryFilter === 'favorite' && !assets.some(asset => asset.favorite)) return false;
       if (galleryFilter === 'hidden' && !assets.some(asset => asset.hidden)) return false;
-      if (['gpt', 'google', 'comfy', 'layout'].includes(galleryFilter) && !assets.some(asset => asset.provider === galleryFilter)) return false;
+      if (['gpt', 'google', 'comfy', 'layout', 'easycolab_h3'].includes(galleryFilter) && !assets.some(asset => asset.provider === galleryFilter)) return false;
       if (galleryFacets.activeCount && !assets.some(asset => galleryFacets.matches(asset))) return false;
       if (tagQuery) {
         const allTags = [
@@ -2770,15 +2794,20 @@
       const value = parseFloat(styles.getPropertyValue(name) || styles[name] || '');
       return Number.isFinite(value) && value > 0 ? value : fallback;
     };
-    const cardWidth = readPx('--desk-gallery-card-size', 142);
+    const minCardWidth = readPx('--desk-gallery-card-size', 162);
     const cardHeight = readPx('--desk-gallery-card-height', 214);
-    const gap = readPx('--desk-gallery-card-gap', 8);
+    const gap = readPx('--desk-gallery-card-gap', 10);
+    const maxColumns = Math.round(readPx('--desk-gallery-max-columns', 0));
     const padLeft = readPx('padding-left', 0);
     const padRight = readPx('padding-right', 0);
     const padTop = readPx('padding-top', 0);
     const padBottom = readPx('padding-bottom', 0);
-    const availableWidth = Math.max(cardWidth, container.clientWidth - padLeft - padRight);
-    const columns = Math.max(1, Math.floor((availableWidth + gap) / (cardWidth + gap)));
+    const availableWidth = Math.max(minCardWidth, container.clientWidth - padLeft - padRight);
+    let columns = Math.max(1, Math.floor((availableWidth + gap) / (minCardWidth + gap)));
+    if (maxColumns > 0) columns = Math.min(columns, maxColumns);
+    const cardWidth = maxColumns > 0
+      ? Math.max(minCardWidth, Math.floor((availableWidth - Math.max(0, columns - 1) * gap) / columns))
+      : minCardWidth;
     const contentWidth = columns * cardWidth + Math.max(0, columns - 1) * gap;
     const align = styles.justifyContent || '';
     const extraWidth = Math.max(0, availableWidth - contentWidth);
@@ -3719,7 +3748,7 @@
     clearGalleryHoverState(els.deskGalleryGrid.querySelector('[data-prompt-source-scroll]'));
     disposeGalleryVirtualContainer(els.deskGalleryGrid.querySelector('[data-prompt-source-scroll]'));
     invalidateGalleryVirtualData();
-    if (!['images', 'videos', 'audio', 'sets', 'setDetail', 'sources', 'files', 'pinterest', 'loras'].includes(galleryView)) galleryView = 'images';
+    if (!['images', 'videos', 'audio', 'sets', 'setDetail', 'sources', 'files', 'pinterest', 'mio', 'loras'].includes(galleryView)) galleryView = 'images';
     document.querySelectorAll('[data-gallery-view]').forEach(button => {
       const view = button.dataset.galleryView;
       const isActive = view === galleryView || (galleryView === 'setDetail' && view === 'sets');
@@ -3730,7 +3759,9 @@
     });
     els.deskGalleryPanel?.classList.toggle('desk-gallery--loras', galleryView === 'loras');
     els.deskGalleryPanel?.classList.toggle('desk-gallery--audio', galleryView === 'audio');
+    els.deskGalleryPanel?.classList.toggle('desk-gallery--mio', galleryView === 'mio');
     if (galleryView !== 'audio') audioGallery?.unmount();
+    if (galleryView !== 'mio') mioGallery?.unmount();
     // Video actions live on each expanded video, so the selection basket is not shown there.
     els.deskGalleryPanel?.classList.toggle('desk-gallery--videos', galleryView === 'videos');
     if (galleryView === 'loras') {
@@ -3751,6 +3782,23 @@
       if (!audioGallery?.mounted()) {
         resetGalleryVirtualContent(els.deskGalleryGrid);
         audioGallery?.mount(els.deskGalleryGrid);
+      }
+      return;
+    }
+    if (galleryView === 'mio') {
+      ['is-prompt-sources', 'is-video-assets', 'is-file-assets', 'is-pinterest'].forEach(name => els.deskGalleryGrid.classList.remove(name));
+      if (els.deskGalleryFilterSelect) els.deskGalleryFilterSelect.hidden = true;
+      galleryFacets.setHidden(true);
+      const tagFilter = els.deskGalleryTagInput?.closest('.desk-gallery-tag-filter');
+      if (tagFilter) tagFilter.hidden = true;
+      if (els.deskGallerySearchInput) {
+        els.deskGallerySearchInput.placeholder = '搜索名称 / 中文说明 / 提示词 / 编号，例如 Kick、蕾丝、P-08';
+      }
+      if (!mioGallery?.mounted()) {
+        resetGalleryVirtualContent(els.deskGalleryGrid);
+        mioGallery?.mount(els.deskGalleryGrid, { query: galleryQuery });
+      } else {
+        mioGallery?.setQuery(galleryQuery);
       }
       return;
     }
@@ -3812,7 +3860,7 @@
   }
 
   function renderGallerySelection() {
-    if (galleryView === 'loras' || galleryView === 'audio') return;
+    if (galleryView === 'loras' || galleryView === 'audio' || galleryView === 'mio') return;
     if (galleryView === 'videos') {
       const count = galleryVideoFolder.visibleVideos().length;
       if (els.deskGallerySelectedCount) els.deskGallerySelectedCount.textContent = `${count} 个`;
@@ -4377,8 +4425,12 @@
   // options.rendered: renderGallery() has just drawn the current view (tab switch).
   function refreshGalleryAssets(options = {}) {
     if (galleryView === 'loras') return loraGallery?.refresh();
-    // Mounting the audio page (tab switch) already loads it.
+    // Mounting the audio or Mio page (tab switch) already loads it.
     if (galleryView === 'audio') return options.rendered ? undefined : audioGallery?.refresh();
+    if (galleryView === 'mio') {
+      mioGallery?.setQuery(galleryQuery);
+      return;
+    }
     resetGalleryRenderLimit();
     if (galleryView === 'images') {
       loadGalleryAssets().catch(error => DesktopResults.showError(error));
@@ -4410,8 +4462,9 @@
     // 首屏只等当前视图的数据；其余数据集延后到空闲时段加载，避免和关键请求争抢后端
     const primaryLoaders = {
       loras: () => loraGallery?.refresh(),
-      // renderGallery() above mounted the audio page, which loads its own list.
+      // renderGallery() above mounted the audio / mio page, which loads its own list.
       audio: () => null,
+      mio: () => null,
       images: loadGalleryAssets,
       videos: galleryVideoFolder.load,
       sets: loadGallerySets,
@@ -4426,8 +4479,8 @@
     if (primaryKey !== 'sets' && primaryKey !== 'setDetail') deferredLoads.push(loadGallerySets);
     if (primaryKey !== 'files') deferredLoads.push(loadGalleryFiles);
     if (primaryKey !== 'sources') deferredLoads.push(galleryPromptSources.load);
-    // LoRA has its own catalog lifecycle; opening it need not scan image history.
-    if (primaryKey === 'loras' || primaryKey === 'audio') deferredLoads.length = 0;
+    // LoRA / audio / mio have their own catalog lifecycle; opening them need not scan image history.
+    if (primaryKey === 'loras' || primaryKey === 'audio' || primaryKey === 'mio') deferredLoads.length = 0;
     const scheduleIdle = typeof window.requestIdleCallback === 'function'
       ? callback => window.requestIdleCallback(callback, { timeout: 1500 })
       : callback => window.setTimeout(callback, 600);
@@ -4449,6 +4502,8 @@
   function closeGallery() {
     if (loraGallery?.dispose() === false) return;
     audioGallery?.unmount();
+    mioGallery?.closeModals();
+    mioGallery?.unmount();
     galleryPinterest.closeAnalysisModal({ restoreFocus: false });
     galleryPinterest.closeSplitModal({ restoreFocus: false, force: true });
     els.deskGalleryGrid?.querySelectorAll('.desk-gallery-video-detail video').forEach(video => video.pause?.());
@@ -5057,6 +5112,10 @@
     els.deskGalleryRefreshBtn?.addEventListener('click', () => {
       if (galleryView === 'loras') { loraGallery?.refresh(true); return; }
       if (galleryView === 'audio') { audioGallery?.refresh(); return; }
+      if (galleryView === 'mio') {
+        mioGallery?.refresh({ checkUpdates: true })?.catch?.(error => DesktopResults.showError(error));
+        return;
+      }
       if (galleryView === 'sources') {
         galleryPromptSources.refresh().catch(error => DesktopResults.showError(error));
         return;
@@ -5261,6 +5320,9 @@
         galleryPinterest.closeAnalysisModal();
         return;
       }
+      if (mioGallery?.handleEscape?.()) {
+        return;
+      }
       if (els.deskFilePreviewModal?.classList.contains('is-open')) {
         closeEditableFilePreview();
         return;
@@ -5307,6 +5369,17 @@
       showError: error => DesktopResults.showError(error),
       copyText: copyPinterestSplitText,
       escapeHtml, formatFileSize, formatTime
+    });
+    mioGallery = window.DesktopGalleryMio.create({
+      api: DesktopApi,
+      sendToCanvas: (assets, options) => sendAssetsToCanvas(assets, options),
+      applyPrompt: asset => window.DesktopCanvas?.applyAssetConfigToInput?.(asset, { mode: 'prompt' }),
+      closeGallery,
+      notify: message => DesktopResults.showTransientMessage(message),
+      showError: error => DesktopResults.showError(error),
+      copyText: copyPinterestSplitText,
+      escapeHtml,
+      mediaUrl
     });
     compareViewport?.destroy();
     compareViewport = window.DesktopCompareViewport.create({

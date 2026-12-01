@@ -404,6 +404,10 @@
     }
   });
   let canvasGraphFrameId = 0;
+  const pendingGraphNodeIds = new Set();
+  let pendingGraphFull = false;
+  let interactionMoveFrameId = 0;
+  let pendingInteractionMove = null;
   // connectionPreviewFrameId is owned by DesktopCanvasConnections.
   // pendingConnectionPreview is owned by DesktopCanvasConnections.
   let pendingConnectionDropPoint = null;
@@ -1113,10 +1117,25 @@
     return canvasViewport.flushCanvasPanTransform();
   }
 
-  function scheduleCanvasGraphRender() {
+  function scheduleCanvasGraphRender(nodeId = '') {
+    if (nodeId && (activeInteraction?.type === 'node-drag' || activeInteraction?.type === 'node-resize' || !pendingGraphFull)) {
+      pendingGraphNodeIds.add(nodeId);
+    } else {
+      pendingGraphFull = true;
+    }
     if (canvasGraphFrameId) return;
     canvasGraphFrameId = requestAnimationFrame(() => {
       canvasGraphFrameId = 0;
+      const isFull = pendingGraphFull;
+      const nodeIds = Array.from(pendingGraphNodeIds);
+      pendingGraphFull = false;
+      pendingGraphNodeIds.clear();
+      if (!isFull && nodeIds.length > 0 && canvasConnections.hasIndexedEdgeVisuals?.()) {
+        canvasConnections.refreshNodesConnectionGeometry(nodeIds);
+        if (getSelectedNodeIds().length >= 2) updateSelectionToolbar({ positionOnly: true });
+        if (nodeIds.some(id => getNodeState(id)?.type === 'input')) updateInputProgressOverlay();
+        return;
+      }
       updateLinkPath();
       updateSelectionToolbar();
       updateInputProgressOverlay();
@@ -1126,6 +1145,8 @@
   function flushCanvasGraphRender() {
     if (canvasGraphFrameId) cancelAnimationFrame(canvasGraphFrameId);
     canvasGraphFrameId = 0;
+    pendingGraphFull = false;
+    pendingGraphNodeIds.clear();
     updateLinkPath();
     updateSelectionToolbar();
     updateInputProgressOverlay();
@@ -1463,8 +1484,8 @@
     return canvasSelection.worldRectToCanvasRect(rect);
   }
 
-  function updateSelectionToolbar() {
-    return canvasSelection.updateSelectionToolbar();
+  function updateSelectionToolbar(options) {
+    return canvasSelection.updateSelectionToolbar(options);
   }
 
   function renderMarquee(worldRect) {
@@ -2188,6 +2209,10 @@
     return canvasPortInteraction.clearFloatingConnectionPort(exceptNodeId);
   }
 
+  function scheduleFloatingConnectionPort(clientX, clientY) {
+    return canvasPortInteraction.scheduleFloatingConnectionPort(clientX, clientY);
+  }
+
   function updateFloatingConnectionPort(clientX, clientY) {
     return canvasPortInteraction.updateFloatingConnectionPort(clientX, clientY);
   }
@@ -2426,6 +2451,159 @@
     return event.clientY >= visibleBottom - nativeControlsHeight;
   }
 
+  function buildDragCache(includeNodeGeometry = false) {
+    const canvas = DesktopState.state.canvas;
+    const cache = {
+      viewportRect: els.deskCanvasViewport?.getBoundingClientRect?.() || null,
+      worldRect: els.deskCanvasWorld?.getBoundingClientRect?.() || null,
+      scale: Math.max(0.01, Number(canvas.scale) || 1),
+      canvasX: canvas.x,
+      canvasY: canvas.y,
+      nodeSizes: null,
+      staticBounds: null
+    };
+    if (!includeNodeGeometry) return cache;
+    const nodeSizes = new Map();
+    const staticBounds = new Map();
+    Object.values(canvas.nodes || {}).forEach(node => {
+      if (!node) return;
+      const el = getNodeElement(node.id);
+      const width = el?.offsetWidth || node.width;
+      const height = el?.offsetHeight || node.height;
+      nodeSizes.set(node.id, { width, height });
+      staticBounds.set(node.id, { x: node.x, y: node.y, width, height });
+    });
+    cache.nodeSizes = nodeSizes;
+    cache.staticBounds = staticBounds;
+    return cache;
+  }
+
+  function dragScreenToWorld(interaction, clientX, clientY) {
+    const cache = interaction?.dragCache;
+    if (cache?.viewportRect && cache.scale > 0) {
+      return {
+        x: (clientX - cache.viewportRect.left - cache.canvasX) / cache.scale,
+        y: (clientY - cache.viewportRect.top - cache.canvasY) / cache.scale
+      };
+    }
+    return screenToWorld(clientX, clientY);
+  }
+
+  function applyNodeDragMove(clientX, clientY) {
+    if (!activeInteraction || activeInteraction.type !== 'node-drag') return;
+    const pointer = dragScreenToWorld(activeInteraction, clientX, clientY);
+    activeInteraction.lastClientX = clientX;
+    activeInteraction.lastClientY = clientY;
+    const rawDx = pointer.x - activeInteraction.startWorldX;
+    const rawDy = pointer.y - activeInteraction.startWorldY;
+    const snap = resolveSnap(activeInteraction.groupIds || [activeInteraction.nodeId], activeInteraction.nodePositions || {}, rawDx, rawDy, {
+      excludeNodeIds: canvasCollision.displacedIds(),
+      nodeSizes: activeInteraction.dragCache?.nodeSizes,
+      staticBounds: activeInteraction.dragCache?.staticBounds
+    });
+    if (!activeInteraction.moved && (
+      Math.hypot(clientX - activeInteraction.startClientX, clientY - activeInteraction.startClientY) > CANVAS_PAN_DRAG_THRESHOLD_PX
+      || Math.hypot(snap.dx, snap.dy) > 0.5
+    )) {
+      activeInteraction.moved = true;
+      els.deskCanvasViewport?.classList.add('is-node-dragging');
+    }
+    (activeInteraction.groupIds || [activeInteraction.nodeId]).forEach(nodeId => {
+      const item = getNodeState(nodeId);
+      const base = activeInteraction.nodePositions?.[nodeId];
+      if (!item || !base) return;
+      item.x = base.x + snap.dx;
+      item.y = base.y + snap.dy;
+      applyNodeLayout(nodeId, { deferGraph: true, positionOnly: true });
+    });
+    showSmartGuides(snap.guides);
+    if (activeInteraction.imageGroupProximity?.ready) {
+      hideSmartGuides();
+      updateImageGroupProximity(activeInteraction);
+    } else if (!activeInteraction.imageGroupProximityCooldown) {
+      updateImageGroupProximity(activeInteraction);
+    } else if (!findImageGroupProximityCandidate(activeInteraction, IMAGE_GROUP_PROXIMITY_RELEASE_PX)) {
+      activeInteraction.imageGroupProximityCooldown = false;
+    }
+    canvasCollision.update(activeInteraction, { exemptNodeId: activeInteraction.imageGroupProximity?.targetNodeId });
+  }
+
+  function applyNodeResizeMove(clientX, clientY) {
+    if (!activeInteraction || activeInteraction.type !== 'node-resize') return;
+    const nodeState = getNodeState(activeInteraction.nodeId);
+    if (!nodeState) return;
+    const pointer = dragScreenToWorld(activeInteraction, clientX, clientY);
+    if (!activeInteraction.moved
+      && Math.hypot(clientX - activeInteraction.startClientX, clientY - activeInteraction.startClientY) > CANVAS_PAN_DRAG_THRESHOLD_PX) {
+      activeInteraction.moved = true;
+    }
+    if (nodeState.type === 'image') {
+      const dx = pointer.x - activeInteraction.startWorldX;
+      const dy = pointer.y - activeInteraction.startWorldY;
+      const aspectRatio = Math.max(0.08, activeInteraction.aspectRatio || 1);
+      const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy * aspectRatio;
+      nodeState.width = clamp(activeInteraction.width + delta, MIN_IMAGE_NODE_WIDTH, MAX_IMAGE_NODE_WIDTH);
+      nodeState.height = nodeState.width / aspectRatio;
+      if (nodeState.height > MAX_IMAGE_NODE_WIDTH) {
+        nodeState.height = MAX_IMAGE_NODE_WIDTH;
+        nodeState.width = nodeState.height * aspectRatio;
+      }
+      nodeState.aspectRatio = aspectRatio;
+    } else if (nodeState.type === 'text') {
+      nodeState.width = clamp(activeInteraction.width + pointer.x - activeInteraction.startWorldX, MIN_TEXT_NODE_WIDTH, MAX_TEXT_NODE_WIDTH);
+      nodeState.height = clamp(activeInteraction.height + pointer.y - activeInteraction.startWorldY, MIN_TEXT_NODE_HEIGHT, MAX_TEXT_NODE_HEIGHT);
+    } else if (nodeState.type === 'comfy') {
+      nodeState.width = clamp(activeInteraction.width + pointer.x - activeInteraction.startWorldX, MIN_COMFY_NODE_WIDTH, MAX_COMFY_NODE_WIDTH);
+      nodeState.height = clamp(activeInteraction.height + pointer.y - activeInteraction.startWorldY, MIN_COMFY_NODE_HEIGHT, MAX_COMFY_NODE_HEIGHT);
+    } else if (nodeState.type === 'video') {
+      const dx = pointer.x - activeInteraction.startWorldX;
+      const dy = pointer.y - activeInteraction.startWorldY;
+      const aspectRatio = Math.max(0.05, activeInteraction.aspectRatio || videoMediaAspectRatio(nodeState));
+      const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy * aspectRatio;
+      const minWidth = Math.max(MIN_VIDEO_NODE_WIDTH, MIN_VIDEO_NODE_HEIGHT * aspectRatio);
+      const maxWidth = Math.min(MAX_VIDEO_NODE_WIDTH, MAX_VIDEO_NODE_HEIGHT * aspectRatio);
+      nodeState.width = clamp(activeInteraction.width + delta, Math.min(minWidth, maxWidth), Math.max(minWidth, maxWidth));
+      nodeState.height = nodeState.width / aspectRatio;
+      nodeState.aspectRatio = aspectRatio;
+    } else if (nodeState.type === 'input') {
+      nodeState.width = LOCKED_INPUT_NODE_WIDTH;
+      nodeState.height = LOCKED_INPUT_NODE_HEIGHT;
+    } else {
+      nodeState.width = clamp(activeInteraction.width + pointer.x - activeInteraction.startWorldX, MIN_NODE_WIDTH, MAX_NODE_WIDTH);
+      nodeState.height = clamp(activeInteraction.height + pointer.y - activeInteraction.startWorldY, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT);
+    }
+    applyNodeLayout(activeInteraction.nodeId, { deferGraph: true });
+  }
+
+  function flushPendingInteractionMove() {
+    if (interactionMoveFrameId) cancelAnimationFrame(interactionMoveFrameId);
+    interactionMoveFrameId = 0;
+    const point = pendingInteractionMove;
+    pendingInteractionMove = null;
+    if (!point || !activeInteraction) return;
+    if (activeInteraction.type === 'node-drag') {
+      applyNodeDragMove(point.x, point.y);
+    } else if (activeInteraction.type === 'node-resize') {
+      applyNodeResizeMove(point.x, point.y);
+    }
+  }
+
+  function schedulePendingInteractionMove(clientX, clientY) {
+    pendingInteractionMove = { x: clientX, y: clientY };
+    if (interactionMoveFrameId) return;
+    interactionMoveFrameId = requestAnimationFrame(() => {
+      interactionMoveFrameId = 0;
+      const point = pendingInteractionMove;
+      pendingInteractionMove = null;
+      if (!point || !activeInteraction) return;
+      if (activeInteraction.type === 'node-drag') {
+        applyNodeDragMove(point.x, point.y);
+      } else if (activeInteraction.type === 'node-resize') {
+        applyNodeResizeMove(point.x, point.y);
+      }
+    });
+  }
+
   function startNodeDrag(event, options = {}) {
     if (event.button !== 0) return;
     if (!options.force && shouldIgnoreNodeDragTarget(event)) return;
@@ -2437,7 +2615,8 @@
     const selectedIds = getSelectedNodeIds();
     const groupIds = selectedIds.includes(nodeId) && selectedIds.length > 1 ? selectedIds : [nodeId];
     const nodeState = getNodeState(nodeId);
-    const pointer = screenToWorld(event.clientX, event.clientY);
+    const dragCache = buildDragCache(true);
+    const pointer = dragScreenToWorld({ dragCache }, event.clientX, event.clientY);
     activeInteraction = {
       type: 'node-drag',
       nodeId,
@@ -2446,6 +2625,7 @@
       startClientX: event.clientX,
       startClientY: event.clientY,
       moved: false,
+      dragCache,
       nodePositions: Object.fromEntries(groupIds.map(id => {
         const item = getNodeState(id);
         return [id, { x: item.x, y: item.y }];
@@ -2474,7 +2654,8 @@
     clearFloatingConnectionPort();
     const nodeId = node.dataset.nodeId;
     const resizeState = getNodeState(nodeId);
-    const pointer = screenToWorld(event.clientX, event.clientY);
+    const dragCache = buildDragCache(false);
+    const pointer = dragScreenToWorld({ dragCache }, event.clientX, event.clientY);
     activeInteraction = {
       type: 'node-resize',
       nodeId,
@@ -2482,6 +2663,7 @@
       startClientX: event.clientX,
       startClientY: event.clientY,
       moved: false,
+      dragCache,
       startWorldX: pointer.x,
       startWorldY: pointer.y,
       width: resizeState.width,
@@ -2497,7 +2679,7 @@
 
   function moveInteraction(event) {
     if (!activeInteraction) {
-      updateFloatingConnectionPort(event.clientX, event.clientY);
+      scheduleFloatingConnectionPort(event.clientX, event.clientY);
       return;
     }
     event.preventDefault();
@@ -2545,85 +2727,10 @@
       return;
     }
 
-    const nodeState = getNodeState(activeInteraction.nodeId);
-    const pointer = screenToWorld(event.clientX, event.clientY);
-
-    if (activeInteraction.type === 'node-drag') {
+    if (activeInteraction.type === 'node-drag' || activeInteraction.type === 'node-resize') {
       activeInteraction.lastClientX = event.clientX;
       activeInteraction.lastClientY = event.clientY;
-      const rawDx = pointer.x - activeInteraction.startWorldX;
-      const rawDy = pointer.y - activeInteraction.startWorldY;
-      const snap = resolveSnap(activeInteraction.groupIds || [activeInteraction.nodeId], activeInteraction.nodePositions || {}, rawDx, rawDy, {
-        excludeNodeIds: canvasCollision.displacedIds()
-      });
-      if (!activeInteraction.moved && (
-        Math.hypot(event.clientX - activeInteraction.startClientX, event.clientY - activeInteraction.startClientY) > CANVAS_PAN_DRAG_THRESHOLD_PX
-        || Math.hypot(snap.dx, snap.dy) > 0.5
-      )) {
-        activeInteraction.moved = true;
-      }
-      (activeInteraction.groupIds || [activeInteraction.nodeId]).forEach(nodeId => {
-        const item = getNodeState(nodeId);
-        const base = activeInteraction.nodePositions?.[nodeId];
-        if (!item || !base) return;
-        item.x = base.x + snap.dx;
-        item.y = base.y + snap.dy;
-        applyNodeLayout(nodeId, { deferGraph: true });
-      });
-      showSmartGuides(snap.guides);
-      if (activeInteraction.imageGroupProximity?.ready) {
-        hideSmartGuides();
-        updateImageGroupProximity(activeInteraction);
-      } else if (!activeInteraction.imageGroupProximityCooldown) {
-        updateImageGroupProximity(activeInteraction);
-      } else if (!findImageGroupProximityCandidate(activeInteraction, IMAGE_GROUP_PROXIMITY_RELEASE_PX)) {
-        activeInteraction.imageGroupProximityCooldown = false;
-      }
-      canvasCollision.update(activeInteraction, { exemptNodeId: activeInteraction.imageGroupProximity?.targetNodeId });
-      return;
-    }
-
-    if (activeInteraction.type === 'node-resize') {
-      if (!activeInteraction.moved
-        && Math.hypot(event.clientX - activeInteraction.startClientX, event.clientY - activeInteraction.startClientY) > CANVAS_PAN_DRAG_THRESHOLD_PX) {
-        activeInteraction.moved = true;
-      }
-      if (nodeState.type === 'image') {
-        const dx = pointer.x - activeInteraction.startWorldX;
-        const dy = pointer.y - activeInteraction.startWorldY;
-        const aspectRatio = Math.max(0.08, activeInteraction.aspectRatio || 1);
-        const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy * aspectRatio;
-        nodeState.width = clamp(activeInteraction.width + delta, MIN_IMAGE_NODE_WIDTH, MAX_IMAGE_NODE_WIDTH);
-        nodeState.height = nodeState.width / aspectRatio;
-        if (nodeState.height > MAX_IMAGE_NODE_WIDTH) {
-          nodeState.height = MAX_IMAGE_NODE_WIDTH;
-          nodeState.width = nodeState.height * aspectRatio;
-        }
-        nodeState.aspectRatio = aspectRatio;
-      } else if (nodeState.type === 'text') {
-        nodeState.width = clamp(activeInteraction.width + pointer.x - activeInteraction.startWorldX, MIN_TEXT_NODE_WIDTH, MAX_TEXT_NODE_WIDTH);
-        nodeState.height = clamp(activeInteraction.height + pointer.y - activeInteraction.startWorldY, MIN_TEXT_NODE_HEIGHT, MAX_TEXT_NODE_HEIGHT);
-      } else if (nodeState.type === 'comfy') {
-        nodeState.width = clamp(activeInteraction.width + pointer.x - activeInteraction.startWorldX, MIN_COMFY_NODE_WIDTH, MAX_COMFY_NODE_WIDTH);
-        nodeState.height = clamp(activeInteraction.height + pointer.y - activeInteraction.startWorldY, MIN_COMFY_NODE_HEIGHT, MAX_COMFY_NODE_HEIGHT);
-      } else if (nodeState.type === 'video') {
-        const dx = pointer.x - activeInteraction.startWorldX;
-        const dy = pointer.y - activeInteraction.startWorldY;
-        const aspectRatio = Math.max(0.05, activeInteraction.aspectRatio || videoMediaAspectRatio(nodeState));
-        const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy * aspectRatio;
-        const minWidth = Math.max(MIN_VIDEO_NODE_WIDTH, MIN_VIDEO_NODE_HEIGHT * aspectRatio);
-        const maxWidth = Math.min(MAX_VIDEO_NODE_WIDTH, MAX_VIDEO_NODE_HEIGHT * aspectRatio);
-        nodeState.width = clamp(activeInteraction.width + delta, Math.min(minWidth, maxWidth), Math.max(minWidth, maxWidth));
-        nodeState.height = nodeState.width / aspectRatio;
-        nodeState.aspectRatio = aspectRatio;
-      } else if (nodeState.type === 'input') {
-        nodeState.width = LOCKED_INPUT_NODE_WIDTH;
-        nodeState.height = LOCKED_INPUT_NODE_HEIGHT;
-      } else {
-        nodeState.width = clamp(activeInteraction.width + pointer.x - activeInteraction.startWorldX, MIN_NODE_WIDTH, MAX_NODE_WIDTH);
-        nodeState.height = clamp(activeInteraction.height + pointer.y - activeInteraction.startWorldY, MIN_NODE_HEIGHT, MAX_NODE_HEIGHT);
-      }
-      applyNodeLayout(activeInteraction.nodeId, { deferGraph: true });
+      schedulePendingInteractionMove(event.clientX, event.clientY);
     }
   }
 
@@ -2653,6 +2760,9 @@
       return;
     }
     const interaction = activeInteraction;
+    if (interaction.type === 'node-drag' || interaction.type === 'node-resize') {
+      flushPendingInteractionMove();
+    }
     const shouldAnimateImageGroupDrop = interaction.type === 'node-drag'
       && event?.type === 'pointerup'
       && interaction.imageGroupProximity?.ready
@@ -2667,6 +2777,7 @@
     if (interaction.type === 'node-drag' || interaction.type === 'node-resize') flushCanvasGraphRender();
     getNodeElement(interaction.nodeId)?.classList.remove('is-dragging', 'is-resizing');
     els.deskCanvasViewport?.classList.remove('is-panning', 'is-pan-dragging');
+    els.deskCanvasViewport?.classList.remove('is-node-dragging');
     try {
       if (interaction.pointerId != null) {
         els.deskCanvasViewport?.releasePointerCapture?.(interaction.pointerId);
@@ -5206,7 +5317,7 @@
     getCanvas: () => DesktopState.state.canvas,
     isEnabled: () => window.DesktopPreferences?.state?.canvasCollisionEnabled === true,
     getBounds: getNodeBoundsById,
-    applyLayout: nodeId => applyNodeLayout(nodeId, { deferGraph: true }),
+    applyLayout: nodeId => applyNodeLayout(nodeId, { deferGraph: true, positionOnly: true }),
     renderGraph: flushCanvasGraphRender,
     save: () => DesktopState.saveSettings(),
     requestFrame: callback => requestAnimationFrame(callback),
@@ -5222,7 +5333,7 @@
   const canvasProgress = window.DesktopProgress.create({
     getPreferences: () => window.DesktopPreferences.state.progress,
     getViewport: () => els.deskCanvasViewport,
-    isInteracting: () => els.deskCanvasViewport?.matches('.is-panning, .is-wheel-transforming'),
+    isInteracting: () => els.deskCanvasViewport?.matches('.is-panning, .is-wheel-transforming, .is-node-dragging'),
     onActivityChange: owners => canvasLinkFlow.setRunningOwners(owners),
   });
   const canvasAudio = window.DesktopCanvasAudio.create({
@@ -5269,6 +5380,7 @@
     connectNodes,
     setImageFromResult: setImageNodeFromResult,
     refreshVideoNode,
+    applyNodeLayout,
     updateLinkPath,
     saveState: () => DesktopState.saveSettings({ criticalCanvas: true }),
     reportStatus: feedback => taskRegistry.report('easycolab_h3', feedback),

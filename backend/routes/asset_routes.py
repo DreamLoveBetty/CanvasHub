@@ -13,7 +13,7 @@ def handle_assets(handler, parsed, *, invalidate_cache, list_assets):
         filter_value = str(query.get('filter', ['all'])[0] or 'all').strip().lower()
         tag = str(query.get('tag', [''])[0] or '').strip()
 
-        provider = filter_value if filter_value in ('gpt', 'google', 'comfy', 'layout') else 'all'
+        provider = filter_value if filter_value in ('gpt', 'google', 'comfy', 'layout', 'easycolab_h3') else 'all'
         source = query.get('source', [''])[0] or ''
         if not source and filter_value in ('linked', 'history', 'task_record', 'orphan', 'archive_only', 'missing_history'):
             source = filter_value

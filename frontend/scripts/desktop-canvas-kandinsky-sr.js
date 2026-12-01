@@ -87,7 +87,7 @@
       return `<section class="desk-node desk-node--kandinsky-sr desk-glass" data-node-id="${esc(node.id)}" aria-label="Kandinsky SR 2.0 超分节点">
         <header class="desk-ksr__header" data-node-drag-handle>
           <span class="desk-ksr__icon">${M.ICON}</span>
-          <div><strong>Kandinsky SR 2.0</strong><small>生成式超分 · 本地</small></div>
+          <div><strong>Kandinsky SR 2.0</strong><small>生成式超分 · MLX</small></div>
           <span class="desk-status-pill" data-output-status>就绪</span>
           <button type="button" class="desk-node-delete" data-node-delete aria-label="删除节点" title="删除节点"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"></path><path d="M9 7V4h6v3"></path><path d="m7 7 1 13h8l1-13"></path><path d="M10 11v5M14 11v5"></path></svg></button>
         </header>

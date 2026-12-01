@@ -46,8 +46,10 @@
   });
 
   window.DesktopEasyColabH3API = Object.freeze({
-    catalog: () => json('catalog'),
+    catalog: (refresh = false) => json(refresh ? 'catalog?refresh=1' : 'catalog'),
+    downloadModel: modelId => json('download_model', { model_id: modelId }),
     loadModel: modelId => json('load_model', { model_id: modelId }),
+    unloadModel: (modelId = '') => json('unload_model', { model_id: modelId }),
     submit: body => json('submit', body),
     job: id => DesktopApi.getStatus(id),
     upload,

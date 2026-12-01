@@ -1,0 +1,1110 @@
+/* Mio Design Archive workspace & 1:1 archival editorial detail modals.
+   Consumes CanvasHub native semantic theme tokens across Light/Dark & Liquid/Graphite. */
+
+.desk-app .desk-gallery--mio .desk-gallery__body {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.desk-app .desk-gallery--mio :is(.desk-gallery-inspector, .desk-gallery-filter, .desk-gallery-tag-filter, .desk-gallery-facets, .desk-gallery-statsbar),
+.desk-app .desk-gallery--mio .desk-select-shell[data-select-id="deskGalleryFilterSelect"] {
+  display: none;
+}
+
+.desk-app .desk-gallery-grid.desk-gallery-mio {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* CanvasHub native theme tokens — follows light/dark and liquid/graphite automatically. */
+.desk-app .desk-mio-theme {
+  color-scheme: var(--desk-gallery-color-scheme, light);
+  --mio-modal-bg: var(--desk-color-popover-bg);
+  --mio-card-bg: var(--desk-gallery-card-surface-paint);
+  --mio-inset: var(--desk-gallery-toolbar-background);
+  --mio-stage: var(--desk-gallery-set-thumb-background);
+  --mio-surface: var(--desk-gallery-video-section-background);
+  --mio-control-bg: var(--desk-color-control-bg);
+  --mio-control-hover: var(--desk-color-control-bg-hover);
+  --mio-ink: var(--desk-gallery-ink);
+  --mio-ink-soft: var(--desk-gallery-description-ink);
+  --mio-prompt-ink: var(--desk-gallery-video-prompt-ink);
+  --mio-muted: var(--desk-gallery-meta-ink);
+  --mio-line: var(--desk-color-border-faint);
+  --mio-line-strong: color-mix(in srgb, var(--desk-gallery-ink) 18%, transparent);
+  --mio-accent: var(--desk-color-save-ink);
+  --mio-callout-bg: color-mix(in srgb, var(--mio-accent) 9%, var(--mio-surface));
+  --mio-secondary-tag: color-mix(in srgb, var(--mio-accent) 72%, var(--mio-muted));
+  --mio-btn-solid-bg: var(--desk-action-primary-gloss);
+  --mio-btn-solid-border: var(--desk-action-primary-border);
+  --mio-btn-solid-ink: var(--desk-action-primary-ink);
+  --mio-backdrop: color-mix(in srgb, var(--desk-color-surface-dark) 78%, transparent);
+  --mio-item-backdrop: var(--desk-color-surface-dark);
+  --mio-shadow: var(--desk-gallery-pinterest-modal-shadow);
+  --mio-serif: var(--desk-font-family-serif);
+  --mio-sans: var(--desk-font-family-sans);
+  --mio-mono: var(--desk-font-family-mono);
+}
+
+.desk-app .desk-mio {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: transparent;
+  color: var(--mio-ink);
+  font-family: var(--mio-sans);
+  border-radius: 0;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.desk-app .desk-mio__bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--mio-line);
+  background: transparent;
+}
+
+.desk-app .desk-mio__seg {
+  display: inline-flex;
+  border-radius: var(--desk-radius-surface, 7px);
+  overflow: hidden;
+  border: 1px solid var(--mio-line);
+  background: var(--mio-control-bg);
+}
+
+.desk-app .desk-mio__seg button {
+  border: 0;
+  border-right: 1px solid var(--mio-line);
+  background: transparent;
+  color: var(--mio-ink);
+  padding: 6px 14px;
+  font-family: var(--mio-sans);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.desk-app .desk-mio__seg button:last-child {
+  border-right: 0;
+}
+
+.desk-app .desk-mio__seg button:hover:not([aria-pressed="true"]) {
+  background: var(--mio-control-hover);
+}
+
+.desk-app .desk-mio__seg button[aria-pressed="true"] {
+  background: var(--mio-btn-solid-bg);
+  color: var(--mio-btn-solid-ink);
+}
+
+.desk-app .desk-mio__summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--mio-sans);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--mio-muted);
+  text-transform: uppercase;
+}
+
+.desk-app .desk-mio__badge-warn,
+.desk-app .desk-mio__badge-update {
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--mio-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--mio-accent) 10%, transparent);
+  border-radius: var(--desk-radius-control, 4px);
+  color: var(--mio-accent);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+
+.desk-app .desk-mio__bar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.desk-app .desk-mio__viewswitch {
+  border: 0;
+  border-bottom: 1px solid var(--mio-line-strong);
+  background: none;
+  color: var(--mio-ink);
+  font-family: var(--mio-sans);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  padding: 3px 0;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease;
+}
+
+.desk-app .desk-mio__viewswitch:hover {
+  color: var(--mio-accent);
+  border-bottom-color: var(--mio-accent);
+}
+
+.desk-app .desk-mio__ghost-btn,
+.desk-app .desk-mio__sync-btn,
+.desk-app .desk-mio__cta {
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-control, 4px);
+  background: var(--mio-control-bg);
+  color: var(--mio-ink);
+  font-family: var(--mio-sans);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.desk-app .desk-mio__ghost-btn:hover:not(:disabled),
+.desk-app .desk-mio__sync-btn:hover:not(:disabled) {
+  background: var(--mio-control-hover);
+  border-color: var(--mio-line-strong);
+}
+
+.desk-app .desk-mio__sync-btn.is-accent,
+.desk-app .desk-mio__cta {
+  border-color: var(--mio-btn-solid-border);
+  background: var(--mio-btn-solid-bg);
+  color: var(--mio-btn-solid-ink);
+}
+
+.desk-app .desk-mio__sync-btn.is-accent:hover:not(:disabled),
+.desk-app .desk-mio__cta:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.desk-app .desk-mio__bar-actions button:disabled,
+.desk-app .desk-mio__cta:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.desk-app .desk-mio__progress {
+  flex: 0 0 auto;
+  padding: 10px 22px;
+  background: var(--mio-inset);
+  border-bottom: 1px solid var(--mio-line);
+}
+
+.desk-app .desk-mio__progress-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--mio-sans);
+  font-size: 11px;
+  color: var(--mio-ink-soft);
+  margin-bottom: 6px;
+}
+
+.desk-app .desk-mio__progress-track {
+  height: 4px;
+  background: var(--desk-gallery-source-progress-background);
+  border-radius: var(--desk-radius-pill, 999px);
+  overflow: hidden;
+}
+
+.desk-app .desk-mio__progress-fill {
+  height: 100%;
+  background: var(--desk-gallery-source-progress-fill);
+  transition: width 0.2s ease;
+}
+
+.desk-app .desk-mio__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 40px;
+}
+
+.desk-app .desk-mio__empty {
+  max-width: 540px;
+  margin: 54px auto;
+  padding: 36px 32px;
+  text-align: center;
+  background: var(--mio-card-bg);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-panel, 12px);
+  box-shadow: var(--desk-gallery-card-elevation);
+}
+
+.desk-app .desk-mio__empty h3 {
+  font-family: var(--mio-serif);
+  font-size: 24px;
+  font-weight: 500;
+  margin: 8px 0 12px;
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio__empty p {
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--mio-muted);
+  margin: 0 0 20px;
+}
+
+.desk-app .desk-mio__eyebrow {
+  font-family: var(--mio-sans);
+  font-size: 9px;
+  letter-spacing: 0.24em;
+  color: var(--mio-accent);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+/* Volume 9-grid */
+.desk-app .desk-mio__volumes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 18px 16px;
+}
+
+.desk-app .desk-mio-vol-card {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  outline: none;
+  background: var(--mio-card-bg);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-card, 8px);
+  overflow: hidden;
+  box-shadow: var(--desk-gallery-card-elevation);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.desk-app .desk-mio-vol-card:hover {
+  box-shadow: var(--desk-gallery-card-hover-elevation);
+  border-color: var(--mio-line-strong);
+}
+
+.desk-app .desk-mio-vol-card:focus-visible figure {
+  outline: 2px solid var(--mio-accent);
+  outline-offset: 2px;
+}
+
+.desk-app .desk-mio-vol-card figure {
+  margin: 0;
+  overflow: hidden;
+  background: var(--mio-stage);
+  position: relative;
+  aspect-ratio: 1 / 1;
+}
+
+.desk-app .desk-mio-vol-card figure img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.desk-app .desk-mio-vol-card:hover figure img {
+  transform: scale(1.035);
+}
+
+.desk-app .desk-mio-vol-card__badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  background: var(--desk-color-surface-dark);
+  color: #ffffff;
+  backdrop-filter: blur(6px);
+  border-radius: var(--desk-radius-control, 4px);
+  font-family: var(--mio-sans);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  padding: 3px 7px;
+}
+
+.desk-app .desk-mio-vol-card__meta {
+  padding: 10px 12px 11px;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  font-family: var(--mio-serif);
+}
+
+.desk-app .desk-mio-vol-card__meta .desk-mio__eyebrow {
+  font-family: var(--mio-serif);
+  font-size: 8.5px;
+  letter-spacing: 0.16em;
+  margin-bottom: 4px;
+}
+
+.desk-app .desk-mio-vol-card h3 {
+  font-family: var(--mio-serif);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+  margin: 0 0 3px;
+  letter-spacing: 0.02em;
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-vol-card__en {
+  font-family: var(--mio-serif);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mio-muted);
+  font-style: italic;
+}
+
+.desk-app .desk-mio-vol-card__note {
+  font-family: var(--mio-serif);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--mio-ink-soft);
+  margin: 6px 0 8px;
+  min-height: 34px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.desk-app .desk-mio-vol-card__foot {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mio-serif);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  color: var(--mio-muted);
+  border-top: 1px solid var(--mio-line);
+  padding-top: 7px;
+  margin-top: auto;
+  text-transform: uppercase;
+}
+
+/* Flat view */
+.desk-app .desk-mio-flatgroup {
+  margin-bottom: 38px;
+}
+
+.desk-app .desk-mio-flathead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-bottom: 1px solid var(--mio-line);
+  padding-bottom: 9px;
+  margin-bottom: 14px;
+}
+
+.desk-app .desk-mio-flathead h3 {
+  margin: 0;
+  font-family: var(--mio-serif);
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-flathead span {
+  font-family: var(--mio-sans);
+  font-size: 10px;
+  letter-spacing: 0.15em;
+  color: var(--mio-muted);
+}
+
+.desk-app .desk-mio-flathead__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11px;
+}
+
+.desk-app .desk-mio-link-btn,
+.desk-app .desk-mio-flathead__actions a {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--mio-muted);
+  font-family: var(--mio-sans);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.desk-app .desk-mio-link-btn:hover,
+.desk-app .desk-mio-flathead__actions a:hover {
+  color: var(--mio-accent);
+}
+
+.desk-app .desk-mio-flatgrid {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.desk-app .desk-mio-tile {
+  display: block;
+  position: relative;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  cursor: zoom-in;
+  font: inherit;
+  color: inherit;
+  width: 100%;
+}
+
+.desk-app .desk-mio-tile img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  display: block;
+  background: var(--mio-stage);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-control, 4px);
+  transition: filter 0.2s ease, border-color 0.2s ease;
+}
+
+.desk-app .desk-mio-tile:hover img {
+  filter: brightness(0.95);
+  border-color: var(--mio-line-strong);
+}
+
+.desk-app .desk-mio-tile__no {
+  position: absolute;
+  top: 5px;
+  left: 6px;
+  font-family: var(--mio-sans);
+  font-size: 10px;
+  background: var(--desk-color-surface-dark);
+  color: #ffffff;
+  backdrop-filter: blur(6px);
+  border-radius: var(--desk-radius-control, 4px);
+  padding: 2px 5px;
+  z-index: 1;
+}
+
+.desk-app .desk-mio-tile__nm {
+  font-family: var(--mio-serif);
+  font-size: 10.5px;
+  line-height: 1.4;
+  margin-top: 6px;
+  color: var(--mio-ink-soft);
+}
+
+.desk-app .desk-mio-tile__id {
+  font-family: var(--mio-serif);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: var(--mio-muted);
+}
+
+.desk-app .desk-mio__placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 12px;
+  background: var(--mio-stage);
+  color: var(--mio-muted);
+  font-family: var(--mio-sans);
+  font-size: 11px;
+}
+
+.desk-app .desk-mio__placeholder.is-tile {
+  aspect-ratio: 1 / 1;
+  min-height: 0;
+}
+
+/* Volume modal & Item detail modal & Lightbox (mounted under document.body) */
+.desk-app .desk-mio-vol-modal[hidden],
+.desk-app .desk-mio-item-modal[hidden],
+.desk-app .desk-mio-lightbox[hidden] {
+  display: none;
+}
+
+.desk-app .desk-mio-vol-modal {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--desk-layer-modal, 1000) + 10);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4vh 4vw;
+  font-family: var(--mio-sans);
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-vol-modal__backdrop,
+.desk-app .desk-mio-item-modal__backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--mio-backdrop);
+  backdrop-filter: blur(4px);
+}
+
+.desk-app .desk-mio-item-modal__backdrop {
+  background: var(--mio-item-backdrop);
+}
+
+.desk-app .desk-mio-vol-modal__panel {
+  position: relative;
+  z-index: 1;
+  width: min(1320px, 100%);
+  height: min(92vh, 920px);
+  background: var(--mio-modal-bg);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-panel, 12px);
+  box-shadow: var(--mio-shadow);
+  backdrop-filter: blur(18px) saturate(1.1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.desk-app .desk-mio-vol-modal__sheetpane {
+  background: var(--mio-stage);
+  border-right: 1px solid var(--mio-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.desk-app .desk-mio-vol-modal__sheetpane img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.2);
+}
+
+.desk-app .desk-mio-vol-modal__content {
+  position: relative;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 36px 38px 46px;
+}
+
+.desk-app .desk-mio-vol-modal__content h2 {
+  font-family: var(--mio-serif);
+  font-size: 32px;
+  font-weight: 500;
+  margin: 6px 0 2px;
+  letter-spacing: 0.03em;
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-vol-modal__men {
+  font-family: var(--mio-serif);
+  font-style: italic;
+  color: var(--mio-muted);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.desk-app .desk-mio-vol-modal__mnote {
+  font-family: var(--mio-serif);
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--mio-ink-soft);
+  max-width: 560px;
+  border-left: 2px solid var(--mio-accent);
+  padding-left: 14px;
+  margin: 14px 0 18px;
+}
+
+.desk-app .desk-mio-vol-modal__mmeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  font-family: var(--mio-sans);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  color: var(--mio-muted);
+  text-transform: uppercase;
+  border-top: 1px solid var(--mio-line);
+  border-bottom: 1px solid var(--mio-line);
+  padding: 10px 0;
+  margin-bottom: 20px;
+}
+
+.desk-app .desk-mio-vol-modal__mmeta a {
+  color: var(--mio-accent);
+  text-decoration: none;
+}
+
+.desk-app .desk-mio-inline-action {
+  margin-left: auto;
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-control, 4px);
+  background: var(--mio-control-bg);
+  color: var(--mio-ink);
+  font-family: var(--mio-sans);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.desk-app .desk-mio-inline-action:hover {
+  background: var(--mio-control-hover);
+  border-color: var(--mio-line-strong);
+}
+
+.desk-app .desk-mio-vol-modal__mgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.desk-app .desk-mio-mitem {
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+  cursor: zoom-in;
+  color: inherit;
+  font-family: inherit;
+}
+
+.desk-app .desk-mio-mitem img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  display: block;
+  background: var(--mio-stage);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-control, 4px);
+}
+
+.desk-app .desk-mio-mitem__n {
+  font-family: var(--mio-serif);
+  font-size: 12.5px;
+  margin-top: 7px;
+  line-height: 1.4;
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-mitem__n b {
+  font-family: var(--mio-sans);
+  font-weight: 500;
+  color: var(--mio-accent);
+  margin-right: 5px;
+  font-size: 11px;
+}
+
+.desk-app .desk-mio-mitem__zh {
+  font-family: var(--mio-serif);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--mio-ink-soft);
+  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.desk-app .desk-mio-mitem__it {
+  font-family: var(--mio-serif);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  color: var(--mio-muted);
+  margin-top: 2px;
+}
+
+.desk-app .desk-mio-mitem__tg {
+  font-family: var(--mio-serif);
+  font-size: 10px;
+  color: var(--mio-secondary-tag);
+  margin-top: 3px;
+}
+
+/* 1:1 Item Detail Modal (matches Mio site editorial structure) */
+.desk-app .desk-mio-item-modal {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--desk-layer-modal, 1000) + 20);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3vh 3vw;
+  font-family: var(--mio-sans);
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-item-modal__panel {
+  position: relative;
+  z-index: 1;
+  background: var(--mio-modal-bg);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-panel, 12px);
+  width: min(1180px, 100%);
+  height: min(92vh, 880px);
+  max-height: 92vh;
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  box-shadow: var(--mio-shadow);
+  backdrop-filter: blur(18px) saturate(1.1);
+}
+
+.desk-app .desk-mio-modal-close {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  border: 0;
+  background: none;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+  color: var(--mio-muted);
+  z-index: 3;
+}
+
+.desk-app .desk-mio-modal-close:hover {
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-iv__media {
+  position: relative;
+  background: var(--mio-stage);
+  border-right: 1px solid var(--mio-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.desk-app .desk-mio-iv__media img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.desk-app .desk-mio-iv__nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 48px;
+  border: 1px solid var(--mio-line-strong);
+  border-radius: var(--desk-radius-surface, 7px);
+  background: var(--mio-control-bg);
+  backdrop-filter: blur(8px);
+  color: var(--mio-ink);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.78;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
+}
+
+.desk-app .desk-mio-iv__nav:hover {
+  opacity: 1;
+  background: var(--mio-control-hover);
+}
+
+.desk-app .desk-mio-iv__nav.is-prev { left: 10px; }
+.desk-app .desk-mio-iv__nav.is-next { right: 10px; }
+
+.desk-app .desk-mio-iv__info {
+  padding: 26px 32px 24px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.desk-app .desk-mio-iv__info h3 {
+  font-family: var(--mio-serif);
+  font-size: 28px;
+  font-weight: 500;
+  margin: 6px 0 2px;
+  letter-spacing: 0.02em;
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-iv__id {
+  font-family: var(--mio-sans);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: var(--mio-muted);
+  margin-bottom: 12px;
+  text-transform: uppercase;
+}
+
+.desk-app .desk-mio-iv__zh {
+  font-family: var(--mio-serif);
+  font-size: 14px;
+  line-height: 1.85;
+  color: var(--mio-ink-soft);
+  margin: 0 0 14px;
+}
+
+.desk-app .desk-mio-iv__block {
+  border-top: 1px solid var(--mio-line);
+  padding-top: 10px;
+  margin-top: 12px;
+}
+
+.desk-app .desk-mio-iv__label {
+  font-family: var(--mio-sans);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--mio-accent);
+  text-transform: uppercase;
+}
+
+.desk-app .desk-mio-iv__block pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--mio-mono);
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--mio-prompt-ink);
+  background: var(--mio-surface);
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-surface, 7px);
+  padding: 8px 11px;
+  margin: 6px 0 8px;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.desk-app .desk-mio-iv__promptzh {
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: var(--mio-ink-soft);
+  background: var(--mio-callout-bg);
+  border-left: 2px solid var(--mio-accent);
+  border-radius: 0 var(--desk-radius-surface, 7px) var(--desk-radius-surface, 7px) 0;
+  padding: 8px 12px;
+  margin: 0 0 10px;
+}
+
+.desk-app .desk-mio-iv__promptzh b {
+  display: block;
+  font-family: var(--mio-sans);
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  color: var(--mio-accent);
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.desk-app .desk-mio-iv__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0 0 12px;
+}
+
+.desk-app .desk-mio-iv__tag {
+  border: 1px solid var(--mio-line);
+  border-radius: var(--desk-radius-control, 4px);
+  background: var(--mio-control-bg);
+  color: var(--mio-ink-soft);
+  padding: 3px 7px;
+  font-family: var(--mio-sans);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.desk-app .desk-mio-iv__tag:hover {
+  background: var(--mio-control-hover);
+  border-color: var(--mio-accent);
+  color: var(--mio-ink);
+}
+
+.desk-app .desk-mio-iv__tag em {
+  font-style: normal;
+  font-family: var(--mio-sans);
+  font-size: 9.5px;
+  color: var(--mio-muted);
+  letter-spacing: 0.02em;
+  margin-right: 5px;
+}
+
+.desk-app .desk-mio-iv__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.desk-app .desk-mio-iv__btn {
+  border: 1px solid var(--mio-line-strong);
+  border-radius: var(--desk-radius-control, 4px);
+  background: var(--mio-control-bg);
+  color: var(--mio-ink);
+  padding: 7px 11px;
+  font-family: var(--mio-sans);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.desk-app .desk-mio-iv__btn:hover {
+  background: var(--mio-control-hover);
+  border-color: var(--mio-accent);
+}
+
+.desk-app .desk-mio-iv__btn.is-solid {
+  background: var(--mio-btn-solid-bg);
+  border-color: var(--mio-btn-solid-border);
+  color: var(--mio-btn-solid-ink);
+}
+
+.desk-app .desk-mio-iv__btn.is-solid:hover {
+  opacity: 0.9;
+}
+
+.desk-app .desk-mio-iv__btn.is-canvas {
+  background: color-mix(in srgb, var(--mio-accent) 12%, transparent);
+  border-color: color-mix(in srgb, var(--mio-accent) 45%, transparent);
+  color: var(--mio-accent);
+}
+
+.desk-app .desk-mio-iv__btn.is-canvas:hover {
+  background: color-mix(in srgb, var(--mio-accent) 20%, transparent);
+  border-color: var(--mio-accent);
+}
+
+.desk-app .desk-mio-iv__note {
+  font-size: 10.5px;
+  color: var(--mio-muted);
+  line-height: 1.8;
+  margin-top: 12px;
+}
+
+.desk-app .desk-mio-iv__xlink {
+  display: inline-block;
+  font-size: 12px;
+  color: var(--mio-ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--mio-line-strong);
+  padding-bottom: 2px;
+}
+
+.desk-app .desk-mio-iv__xlink:hover {
+  color: var(--mio-accent);
+  border-color: var(--mio-accent);
+}
+
+/* Lightbox */
+.desk-app .desk-mio-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--desk-layer-modal, 1000) + 30);
+  background: rgba(10, 14, 18, 0.92);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4vh 4vw;
+}
+
+.desk-app .desk-mio-lightbox img {
+  max-width: 100%;
+  max-height: 92vh;
+  object-fit: contain;
+}
+
+.desk-app .desk-mio-lightbox__close {
+  position: absolute;
+  top: 16px;
+  right: 22px;
+  background: none;
+  border: 0;
+  color: #fff;
+  font-size: 30px;
+  cursor: pointer;
+}
+
+@media (max-width: 1180px) {
+  .desk-app .desk-mio-flatgrid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1080px) {
+  .desk-app .desk-mio__volumes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .desk-app .desk-mio-vol-modal__panel {
+    grid-template-columns: 1fr;
+    height: auto;
+    max-height: 94vh;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .desk-app .desk-mio-vol-modal__sheetpane {
+    max-height: 38vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--mio-line);
+  }
+  .desk-app .desk-mio-item-modal__panel {
+    grid-template-columns: 1fr;
+    height: auto;
+    max-height: 94vh;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .desk-app .desk-mio-iv__media {
+    max-height: 40vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--mio-line);
+  }
+  .desk-app .desk-mio-iv__media img {
+    max-height: 36vh;
+  }
+  .desk-app .desk-mio-iv__info {
+    padding: 22px 20px 28px;
+  }
+  .desk-app .desk-mio-flatgrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .desk-app .desk-mio__volumes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .desk-app .desk-mio__volumes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

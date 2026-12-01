@@ -11,7 +11,9 @@ def create_router(service):
     def handle(handler, action):
         try:
             if action == "catalog":
-                handler.send_json(service.catalog())
+                refresh_val = parse_qs(urlparse(handler.path).query).get("refresh", ["0"])[0]
+                force = str(refresh_val).strip().lower() in {"1", "true", "yes"}
+                handler.send_json(service.catalog(force=force))
                 return
             if action == "upload":
                 size = int(handler.headers.get("Content-Length") or 0)
@@ -24,10 +26,20 @@ def create_router(service):
                 mime = str(handler.headers.get("Content-Type") or "application/octet-stream")
                 handler.send_json(service.upload(content, name, mime))
                 return
+            if action == "download_model":
+                body = handler.read_json_body(max_bytes=16 * 1024)
+                model_id = str((body or {}).get("model_id") or "")
+                handler.send_json(service.download_model(model_id))
+                return
             if action == "load_model":
                 body = handler.read_json_body(max_bytes=16 * 1024)
                 model_id = str((body or {}).get("model_id") or "")
                 handler.send_json(service.load_model(model_id))
+                return
+            if action == "unload_model":
+                body = handler.read_json_body(max_bytes=16 * 1024)
+                model_id = str((body or {}).get("model_id") or "")
+                handler.send_json(service.unload_model(model_id))
                 return
             if action == "submit":
                 body = handler.read_json_body(max_bytes=64 * 1024)
@@ -47,6 +59,8 @@ def create_router(service):
     return ProtectedRouter({
         ("GET", "/api/easycolab_h3/catalog"): lambda h: handle(h, "catalog"),
         ("POST", "/api/easycolab_h3/upload"): lambda h: handle(h, "upload"),
+        ("POST", "/api/easycolab_h3/download_model"): lambda h: handle(h, "download_model"),
         ("POST", "/api/easycolab_h3/load_model"): lambda h: handle(h, "load_model"),
+        ("POST", "/api/easycolab_h3/unload_model"): lambda h: handle(h, "unload_model"),
         ("POST", "/api/easycolab_h3/submit"): lambda h: handle(h, "submit"),
     })

@@ -163,11 +163,15 @@ body.desk-app .desk-easycolab-h3__footer {
 }
 body.desk-app .desk-easycolab-h3__footer > div:first-child {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
-body.desk-app .desk-easycolab-h3__footer small { font-size: var(--desk-font-size-micro); }
+body.desk-app .desk-easycolab-h3__footer small {
+  font-size: var(--desk-font-size-micro);
+  overflow-wrap: anywhere;
+}
 body.desk-app .desk-easycolab-h3__toggles {
   display: flex;
   flex-wrap: wrap;
@@ -180,9 +184,15 @@ body.desk-app .desk-easycolab-h3__body label.desk-easycolab-h3__telegram {
 }
 body.desk-app .desk-easycolab-h3__actions {
   display: flex;
-  align-items: center;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
   gap: 8px;
   margin-left: auto;
+}
+body.desk-app .desk-easycolab-h3__run {
+  margin-left: 8px;
 }
 body.desk-app .desk-easycolab-h3__run[aria-busy=true] { opacity: 1; cursor: progress; }
 body.desk-app .desk-easycolab-h3__progress {

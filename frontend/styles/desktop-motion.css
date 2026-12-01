@@ -126,7 +126,10 @@ body.desk-app[data-theme] :where(
   .desk-prompt-library
 ) {
   transform: translateY(var(--desk-motion-distance-exit)) scale(var(--desk-motion-scale-exit));
-  transition: var(--desk-motion-surface-exit-transition);
+  transition:
+    var(--desk-motion-surface-exit-transition),
+    content-visibility 0s linear var(--desk-motion-duration-exit);
+  transition-behavior: allow-discrete;
 }
 
 body.desk-app[data-theme] :where(
@@ -135,7 +138,10 @@ body.desk-app[data-theme] :where(
   .desk-prompt-library
 ).is-open {
   transform: translateY(0) scale(1);
-  transition: var(--desk-motion-surface-enter-transition);
+  transition:
+    var(--desk-motion-surface-enter-transition),
+    content-visibility 0s linear 0s;
+  transition-behavior: allow-discrete;
 }
 
 /* Modal backdrops and panels use delayed visibility on exit, so repeated open
@@ -149,7 +155,9 @@ body.desk-app[data-theme] :where(
 ) {
   transition:
     opacity var(--desk-motion-duration-exit) var(--desk-motion-ease-exit),
-    visibility 0s linear var(--desk-motion-duration-exit);
+    visibility 0s linear var(--desk-motion-duration-exit),
+    content-visibility 0s linear var(--desk-motion-duration-exit);
+  transition-behavior: allow-discrete;
 }
 
 body.desk-app[data-theme] :where(
@@ -161,7 +169,9 @@ body.desk-app[data-theme] :where(
 ).is-open {
   transition:
     opacity var(--desk-motion-duration-normal) var(--desk-motion-ease-enter),
-    visibility 0s linear 0s;
+    visibility 0s linear 0s,
+    content-visibility 0s linear 0s;
+  transition-behavior: allow-discrete;
 }
 
 body.desk-app[data-theme] :where(
@@ -395,8 +405,10 @@ body.desk-app[data-theme] .desk-node-context-menu.is-open {
   ) {
     transition:
       opacity 120ms ease,
-      visibility 0s linear 120ms;
-    transition-delay: 0s, 120ms;
+      visibility 0s linear 120ms,
+      content-visibility 0s linear 120ms;
+    transition-delay: 0s, 120ms, 120ms;
+    transition-behavior: allow-discrete;
   }
 
   body.desk-app[data-theme] :is(
@@ -421,8 +433,10 @@ body.desk-app[data-theme] .desk-node-context-menu.is-open {
   ) {
     transition:
       opacity 120ms ease,
-      visibility 0s linear 0s;
-    transition-delay: 0s, 0s;
+      visibility 0s linear 0s,
+      content-visibility 0s linear 0s;
+    transition-delay: 0s, 0s, 0s;
+    transition-behavior: allow-discrete;
   }
 
   body.desk-app[data-theme] .desk-agent-task-drawer {

@@ -1,0 +1,213 @@
+/* Google Colab direct runtime settings card styling (inherits desktop settings & theme tokens). */
+body.desk-app .desk-colab-panel {
+  display: grid;
+  gap: 10px;
+}
+
+body.desk-app .desk-colab-accounts {
+  display: grid;
+  gap: 8px;
+}
+
+body.desk-app .desk-colab-oauth {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--desk-color-border-faint);
+  background: var(--desk-settings-pool-toolbar-background, var(--desk-node-glass-background));
+}
+
+body.desk-app .desk-colab-oauth__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body.desk-app .desk-colab-oauth__row input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-runtime-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+body.desk-app .desk-colab-logs pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 200px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--desk-color-border-faint);
+  background: var(--desk-settings-pool-toolbar-background, var(--desk-node-glass-background));
+  color: var(--desk-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body.desk-app .desk-colab-manual {
+  padding-top: 10px;
+  border-top: 1px solid var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-manual[hidden] {
+  display: none;
+}
+
+body.desk-app .desk-colab-models {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-models__head {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-models__bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-models__status {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+}
+
+body.desk-app .desk-colab-models__status-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.desk-app .desk-colab-models__actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  margin-left: auto;
+}
+
+body.desk-app .desk-colab-models__title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-models__title {
+  color: var(--desk-settings-ink, var(--desk-ink));
+  font-size: var(--desk-font-size-label);
+  font-weight: var(--desk-font-weight-semibold);
+}
+
+body.desk-app .desk-colab-models__list {
+  display: grid;
+  gap: 6px;
+}
+
+body.desk-app .desk-colab-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--desk-settings-account-border, var(--desk-color-border-faint));
+  background: var(--desk-settings-account-background, var(--desk-node-glass-background));
+  box-shadow: var(--desk-settings-account-shadow, none);
+}
+
+body.desk-app .desk-colab-model-row__info {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+body.desk-app .desk-colab-model-row__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-model-row__main strong {
+  color: var(--desk-settings-ink, var(--desk-ink));
+  font-size: var(--desk-font-size-caption);
+  font-weight: var(--desk-font-weight-semibold);
+}
+
+body.desk-app .desk-colab-model-row__kind,
+body.desk-app .desk-colab-model-row__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: var(--desk-font-size-micro);
+  font-weight: var(--desk-font-weight-semibold);
+}
+
+body.desk-app .desk-colab-model-row__kind {
+  color: var(--desk-settings-muted-ink, var(--desk-muted));
+  background: var(--desk-settings-pool-chip-background, var(--desk-node-glass-background));
+}
+
+body.desk-app .desk-colab-model-row__badge {
+  color: var(--desk-settings-pool-chip-ink, var(--desk-ink));
+  background: var(--desk-settings-pool-chip-background, var(--desk-node-glass-background));
+}
+
+body.desk-app .desk-colab-model-row.is-ok .desk-colab-model-row__badge {
+  color: var(--desk-settings-badge-ok-ink, var(--desk-color-accent));
+  background: var(--desk-settings-badge-ok-background, var(--desk-color-accent-soft));
+}
+
+body.desk-app .desk-colab-model-row.is-warn .desk-colab-model-row__badge {
+  color: var(--desk-settings-badge-warn-ink, var(--desk-ink));
+  background: var(--desk-settings-badge-warn-background, var(--desk-node-glass-background));
+}
+
+body.desk-app .desk-colab-model-row__meta {
+  color: var(--desk-settings-muted-ink, var(--desk-muted));
+  font-size: var(--desk-font-size-micro);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.desk-app .desk-colab-model-row__actions {
+  margin: 0;
+  justify-content: flex-end;
+}
+
+@media (max-width: 560px) {
+  body.desk-app .desk-colab-models__bar {
+    flex-wrap: wrap;
+  }
+
+  body.desk-app .desk-colab-model-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body.desk-app .desk-colab-model-row__actions {
+    justify-content: flex-start;
+  }
+}

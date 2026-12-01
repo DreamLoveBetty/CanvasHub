@@ -56,6 +56,15 @@
     onRender: () => { if (lastDiagnostics) renderDiagnostics(lastDiagnostics); },
     onGptSelected: () => loadChatgptPoolAccounts().catch(error => showSettingsFeedback(error, '账号池列表读取失败'))
   });
+  const colabSettings = window.DesktopColabSettings?.create?.({
+    api: window.DesktopColabAPI,
+    h3Api: window.DesktopEasyColabH3API,
+    renderCard,
+    escapeHtml,
+    onRender: () => { if (lastDiagnostics) renderDiagnostics(lastDiagnostics); },
+    onRuntimeChanged: () => refresh().catch(() => {}),
+    notify: (msg, tone) => window.DesktopResults?.showTransientMessage?.(msg, tone || 'info')
+  }) || null;
   let settingsInfoTipOpen = false;
   let chatgptPoolActivity = null;
   let chatgptPoolRefreshBusy = false;
@@ -847,7 +856,7 @@
     window.DesktopSelect?.refresh?.(reasoningSelect);
   }
 
-  function renderThirdPartyImageSettings(config, nanoConfig = {}, cyimgConfig = {}, easycolabConfig = {}) {
+  function renderThirdPartyImageSettings(config, nanoConfig = {}, cyimgConfig = {}, easycolabConfig = {}, colabConfig = {}) {
     const api = config || {};
     const nano = nanoConfig || {};
     const nanoCard = renderCard('Nano Banana API', [
@@ -905,10 +914,34 @@
     ], Boolean(cyimgConfig.api_key_configured), {
       actions: renderSecretClear('绘栾 API Key', 'cyimg.api_key', cyimgConfig.api_key_configured)
     });
-    const easycolabReady = Boolean(easycolabConfig.effective_base_url || easycolabConfig.base_url);
-    const easycolabCard = renderCard('EasyColab MiniMax H3', [
-      `<div class="desk-settings-form" data-system-settings-card="third-party-easycolab">
-        <p class="desk-settings-form__hint">连接 Google Colab 上的 EasyColab 服务，供画布上的 MiniMax H3 图像（4K）与视频（10Eros-Max / Sulphur-3 / 原生 33B）节点使用。留空地址时可自动读取本机 EasyColab 会话。</p>
+    const gpuChoices = [
+      ['G4', 'G4 (RTX PRO 6000 · 96GB)'],
+      ['H100', 'H100 (80GB)'],
+      ['A100', 'A100 (40/80GB)'],
+      ['L4', 'L4 (24GB)'],
+      ['T4', 'T4 (16GB)']
+    ];
+    const selectedGpu = String(colabConfig.default_gpu || 'G4').toUpperCase();
+    const gpuOptions = gpuChoices
+      .map(([id, label]) => `<option value="${escapeHtml(id)}"${id === selectedGpu ? ' selected' : ''}>${escapeHtml(label)}</option>`)
+      .join('');
+    const colabPrefHtml = `
+      <div class="desk-settings-form" data-system-settings-card="third-party-colab">
+        <label>
+          <span>默认算力机型</span>
+          <select class="desk-select" data-system-setting-field="colab.default_gpu">${gpuOptions}</select>
+        </label>
+        ${renderInput('闲置自动释放（分钟，0 为禁用）', 'colab.idle_timeout_minutes', colabConfig.idle_timeout_minutes ?? 20, { type: 'number', min: 0, max: 720, step: 5 })}
+        ${renderCheckbox('算力紧张时自动循环抢卡直到成功', 'colab.persistent_wake', colabConfig.persistent_wake !== false)}
+        ${renderCheckbox('多账号并发竞速抢卡（首个分配成功后自动取消其余）', 'colab.race_accounts', Boolean(colabConfig.race_accounts))}
+        ${renderInput('自定义云端服务端目录', 'colab.server_bundle_dir', colabConfig.server_bundle_dir || '', { placeholder: '可选，留空自动使用已校验固定版本 app.py + runtime_auth.py' })}
+        ${renderSystemSaveButton('third-party-colab', '保存 Colab 偏好')}
+      </div>
+    `;
+    const easycolabReady = Boolean(easycolabConfig.managed_connected || easycolabConfig.effective_base_url || easycolabConfig.base_url);
+    const easycolabFormHtml = `
+      <div class="desk-settings-form" data-system-settings-card="third-party-easycolab">
+        <p class="desk-settings-form__hint">外部兼容模式（可选）：如仍在使用独立 EasyColab 桌面端或外部 Gradio 隧道，可在此固定地址与管理密码。</p>
         ${renderInput('EasyColab 服务地址', 'easycolab.base_url', easycolabConfig.base_url || '', {
           placeholder: easycolabConfig.session_detected ? `已检测到本机会话：${easycolabConfig.effective_base_url}` : 'https://xxxx.gradio.live'
         })}
@@ -919,12 +952,15 @@
         ${renderCheckbox('地址留空时自动读取本机 EasyColab 会话', 'easycolab.use_local_session', easycolabConfig.use_local_session !== false)}
         ${renderCheckbox('提交任务时若模型未加载则自动加载到显存', 'easycolab.auto_load_model', easycolabConfig.auto_load_model !== false)}
         ${renderInput('任务等待上限（秒）', 'easycolab.task_timeout_seconds', easycolabConfig.task_timeout_seconds || 3600, { type: 'number', min: 60, max: 7200, step: 60 })}
-        ${renderSystemSaveButton('third-party-easycolab', '保存 EasyColab 连接')}
-      </div>`
-    ], easycolabReady, {
-      actions: renderSecretClear('EasyColab 管理密码', 'easycolab.password', easycolabConfig.password_configured)
-    });
-    return nanoCard + gptImageCard + cyimgCard + easycolabCard;
+        ${renderSystemSaveButton('third-party-easycolab', '保存外部兼容连接', renderSecretClear('EasyColab 管理密码', 'easycolab.password', easycolabConfig.password_configured))}
+      </div>
+    `;
+    const colabCard = colabSettings
+      ? colabSettings.render(colabPrefHtml, easycolabFormHtml, easycolabConfig)
+      : renderCard('EasyColab MiniMax H3', [easycolabFormHtml], easycolabReady, {
+          actions: renderSecretClear('EasyColab 管理密码', 'easycolab.password', easycolabConfig.password_configured)
+        });
+    return nanoCard + gptImageCard + cyimgCard + colabCard;
   }
 
   function comfyWorkflowPlaceholder() {
@@ -1498,6 +1534,7 @@
     };
     const cyimg = { ...(data.cyimg || {}), ...(setting('cyimg', {}) || {}) };
     const easycolab = { ...(data.easycolab || {}), ...(setting('easycolab', {}) || {}) };
+    const colab = { ...(data.colab || {}), ...(setting('colab', {}) || {}) };
     const auth = data.auth || {};
     const server = data.server || {};
     const promptRuntime = lastPromptConfig || { prompt_skill: data.prompt_skill || {} };
@@ -1508,7 +1545,15 @@
     const editablePool = { ...pool, ...(setting('chatgpt_pool', {}) || {}) };
     const comfyConfig = { ...(data.comfy || {}), ...(setting('comfy', {}) || {}) };
     const pinterest = setting('pinterest', {});
-    const thirdPartyReady = Boolean(nanoBanana.api_key_configured || thirdParty.api_key_configured || cyimg.api_key_configured || easycolab.effective_base_url || easycolab.base_url);
+    const thirdPartyReady = Boolean(
+      nanoBanana.api_key_configured
+      || thirdParty.api_key_configured
+      || cyimg.api_key_configured
+      || easycolab.managed_connected
+      || easycolab.effective_base_url
+      || easycolab.base_url
+      || colabSettings?.getStatus?.()?.accounts?.length
+    );
     const providerNeedsRelogin = Boolean(provider.requires_relogin);
     const providerReady = Boolean(provider.configured) && !providerNeedsRelogin;
     const managedReloginCount = Number(managedCodex?.stats?.requires_relogin || managedCodex?.accounts?.stats?.requires_relogin || 0);
@@ -1614,7 +1659,7 @@
       {
         tab: 'third-party',
         area: '生成线路',
-        html: activeTab === 'third-party' ? renderThirdPartyImageSettings(thirdParty, nanoBanana, cyimg, easycolab) : renderCard('第三方 API', [
+        html: activeTab === 'third-party' ? renderThirdPartyImageSettings(thirdParty, nanoBanana, cyimg, easycolab, colab) : renderCard('第三方 API', [
           renderKv('Nano Banana Key', nanoBanana.api_key_configured, { boolean: true }),
           renderKv('Nano Banana URL', nanoBanana.base_url || ''),
           renderKv('GPT Image 2 Key', thirdParty.api_key_configured, { boolean: true }),
@@ -1623,7 +1668,7 @@
           renderKv('编辑接口', thirdParty.edit_path || '/v1/images/edits'),
           renderKv('模型', thirdParty.model || 'gpt-image-2'),
           renderKv('绘栾 API Key', cyimg.api_key_configured, { boolean: true }),
-          renderKv('EasyColab H3', easycolab.effective_base_url || easycolab.base_url || '')
+          renderKv('Google Colab', easycolab.managed_connected ? `已直连 (${easycolab.managed_gpu || colab.default_gpu || 'G4'})` : (easycolab.effective_base_url || easycolab.base_url || ''))
         ], thirdPartyReady, { goto: 'third-party' })
       },
       {
@@ -1779,6 +1824,9 @@
       : groupedSectionsHtml(visibleSections, 'group');
     const warnCount = (html.match(/class="desk-settings-card is-warn"/g) || []).length;
     renderPageHead(warnCount);
+    const sameTab = els.deskSettingsBody?.dataset?.settingsPage === activeTab;
+    const prevBodyScrollTop = sameTab ? (els.deskSettingsBody?.scrollTop || 0) : 0;
+    colabSettings?.captureDomState?.(els.deskSettingsBody);
     if (els.deskSettingsBody) {
       els.deskSettingsBody.innerHTML = html;
       els.deskSettingsBody.dataset.settingsPage = activeTab;
@@ -1787,6 +1835,10 @@
     progressPreview?.mount(els.deskSettingsBody);
     themeSpeedSlider?.mount(els.deskSettingsBody);
     settingsSearch?.refresh();
+    if (sameTab && els.deskSettingsBody) {
+      els.deskSettingsBody.scrollTop = prevBodyScrollTop;
+    }
+    colabSettings?.syncDomState?.(els.deskSettingsBody);
     const statuses = tabStatuses(data);
     els.deskSettingsTabs?.querySelectorAll('[data-settings-tab]').forEach(button => {
       const status = statuses[button.dataset.settingsTab];
@@ -2249,7 +2301,7 @@
     settingsDrafts.forget(card);
     await refresh();
     if (payload.cyimg) window.dispatchEvent(new CustomEvent('desktop:cyimg-settings-updated'));
-    if (payload.easycolab) window.dispatchEvent(new CustomEvent('desktop:easycolab-h3-settings-updated'));
+    if (payload.easycolab || payload.colab) window.dispatchEvent(new CustomEvent('desktop:easycolab-h3-settings-updated'));
     const visibleCard = els.deskSettingsBody?.querySelector('[data-system-settings-card="system"]') || card;
     applySystemSettingsSaveResult(result, {
       notify: (message, tone) => window.DesktopResults?.showTransientMessage?.(message, tone || 'success'),
@@ -2866,6 +2918,7 @@
         renderDiagnostics(lastDiagnostics);
       }
       if (activeTab === 'model-tools') await Promise.all([krea2Tools?.activate?.(),qwen21Tools?.activate?.(),mossTools?.activate?.(),asrTools?.activate?.(),videoUnderstandTools?.activate?.(),kandinskySrTools?.activate?.(),loraSettings?.activate?.(), ...extensionModelTools.map(tool => tool.activate?.())]);
+      if (activeTab === 'third-party') void colabSettings?.refresh?.(false);
     } catch (error) {
       if (els.deskSettingsSummary) {
         els.deskSettingsSummary.innerHTML = '<span class="desk-settings__status is-warn">诊断读取失败</span>';
@@ -2903,6 +2956,7 @@
     kandinskySrTools?.deactivate?.();
     extensionModelTools.forEach(tool => tool.deactivate?.());
     loraSettings?.deactivate?.();
+    colabSettings?.stopPolling?.();
     closeSettingsInfoTip();
     return true;
   }
@@ -2928,6 +2982,7 @@
     }
     updateTabs();
     if (lastDiagnostics) renderDiagnostics(lastDiagnostics);
+    if (previousTab === 'third-party' && activeTab !== 'third-party') colabSettings?.stopPolling?.();
     if (previousTab === 'model-tools' && activeTab !== 'model-tools') {krea2Tools?.deactivate?.();qwen21Tools?.deactivate?.();mossTools?.deactivate?.();asrTools?.deactivate?.();videoUnderstandTools?.deactivate?.();kandinskySrTools?.deactivate?.();extensionModelTools.forEach(tool => tool.deactivate?.());loraSettings?.deactivate?.();}
     if (activeTab === 'model-tools') {
       loraSettings?.activate?.().catch(error => showSettingsFeedback(error, 'LoRA 连接设置读取失败'));
@@ -2940,6 +2995,9 @@
       extensionModelTools.forEach(tool => {
         tool.activate?.()?.catch?.(error => showSettingsFeedback(error, `${tool.label || '扩展工具'}状态读取失败`));
       });
+    }
+    if (activeTab === 'third-party') {
+      void colabSettings?.refresh?.(false);
     }
     if (activeTab === 'chatgpt-pool' && googlePoolSettings.isGoogle()) {
       void googlePoolSettings.refresh();
@@ -2989,14 +3047,24 @@
       }
     }
     if (activeTab !== hit.entry.tab) selectTab(hit.entry.tab);
-    const cards = [...(els.deskSettingsBody?.querySelectorAll('.desk-settings-card') || [])];
-    const card = cards.find(item => item.querySelector('header h3, h3')?.textContent.trim() === hit.entry.title)
+    let cards = [...(els.deskSettingsBody?.querySelectorAll('.desk-settings-card') || [])];
+    let card = cards.find(item => item.querySelector('header h3, h3')?.textContent.trim() === hit.entry.title)
       || cards[hit.entry.cardIndex];
     if (!card) return;
+    let field = hit.field && [...card.querySelectorAll('label, .desk-settings-kv, .desk-settings-path, .desk-settings-secret-field, .desk-settings-form__section-title, .desk-settings-canvas-interaction__label')]
+      .find(el => el.textContent.replace(/\s+/g, ' ').trim().startsWith(hit.field));
+    if (field?.closest?.('[data-colab-manual-box][hidden]')) {
+      colabSettings?.openManual?.();
+      if (lastDiagnostics) renderDiagnostics(lastDiagnostics);
+      cards = [...(els.deskSettingsBody?.querySelectorAll('.desk-settings-card') || [])];
+      card = cards.find(item => item.querySelector('header h3, h3')?.textContent.trim() === hit.entry.title)
+        || cards[hit.entry.cardIndex]
+        || card;
+      field = hit.field && [...card.querySelectorAll('label, .desk-settings-kv, .desk-settings-path, .desk-settings-secret-field, .desk-settings-form__section-title, .desk-settings-canvas-interaction__label')]
+        .find(el => el.textContent.replace(/\s+/g, ' ').trim().startsWith(hit.field));
+    }
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
     card.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
-    const field = hit.field && [...card.querySelectorAll('label, .desk-settings-kv, .desk-settings-path, .desk-settings-secret-field, .desk-settings-form__section-title, .desk-settings-canvas-interaction__label')]
-      .find(el => el.textContent.replace(/\s+/g, ' ').trim().startsWith(hit.field));
     [card, field].filter(Boolean).forEach(el => {
       // A newer hit on the same element must not be cut short by an older timer.
       clearTimeout(searchHitTimers.get(el));
@@ -3098,6 +3166,7 @@
         return;
       }
       if (loraSettings?.handleClick?.(event) || extensionModelTools.some(tool => tool.handleClick?.(event)) || kandinskySrTools?.handleClick?.(event) || videoUnderstandTools?.handleClick?.(event) || asrTools?.handleClick?.(event) || mossTools?.handleClick?.(event) || qwen21Tools?.handleClick?.(event) || krea2Tools?.handleClick?.(event)) return;
+      if (colabSettings?.handleClick?.(event)) return;
       if (googlePoolSettings.handleClick(event)) return;
       const themeStyleButton = event.target.closest('button[data-theme-style]');
       if (themeStyleButton) {

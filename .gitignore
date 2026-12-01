@@ -159,3 +159,6 @@ diagrams/
 
 # Installed Kandinsky ImageSR 2.0 isolated venv, pinned inference code, weights and receipt.
 /components/kandinsky-sr/
+
+# Cached pinned EasyColab runtime server assets (app.py, runtime_auth.py, installed.json).
+/components/colab-runtime/

@@ -68,6 +68,59 @@ body.desk-app .desk-canvas:is(.is-panning, .is-wheel-transforming) .desk-node:no
   box-shadow: none !important;
 }
 
+/*
+ * Closed workbenches/modals skip subtree style, layout and paint until opened,
+ * keeping theme toggles and active canvas gestures free of hidden-panel cost.
+ */
+body.desk-app[data-theme] :is(
+  .desk-gallery,
+  .desk-settings,
+  .desk-prompt-library,
+  .desk-gallery-preview,
+  .desk-compare,
+  .desk-text-polish-modal,
+  .desk-pinterest-analysis-modal,
+  .desk-pinterest-split-modal
+):not(.is-open) {
+  content-visibility: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/*
+ * Suspend live backdrop blur across shell overlays and canvas controls while the
+ * canvas is actively pan-dragging, zooming, or node-dragging.
+ */
+body.desk-app:has(.desk-canvas:is(.is-pan-dragging, .is-wheel-transforming, .is-node-dragging)) :is(
+  .desk-titlebar::before,
+  .desk-bottombar,
+  .desk-bottombar::before,
+  .desk-rail,
+  .desk-rail::before,
+  .desk-history,
+  .desk-zoom-controls,
+  .desk-status-chip,
+  .desk-status-stop,
+  .desk-release__trigger,
+  .desk-workflow-dock-panel,
+  .desk-node-palette,
+  .desk-selection-toolbar
+),
+body.desk-app .desk-canvas:is(.is-pan-dragging, .is-wheel-transforming, .is-node-dragging) :is(
+  .desk-image-node__tools button,
+  .desk-image-node__tools span,
+  .desk-text-node__alias,
+  .desk-text-node__drawer,
+  .desk-glass
+) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+body.desk-app .desk-canvas.is-node-dragging .desk-node.is-dragging {
+  box-shadow: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   body.desk-app .desk-canvas-world,
   body.desk-app .desk-canvas .desk-node,

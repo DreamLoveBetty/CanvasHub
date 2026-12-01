@@ -84,11 +84,11 @@ test('a run clips the overlay, paints the edge band and cleans up its canvas', (
   assert.equal(inserted, run.canvas, 'the edge canvas follows the overlay so it paints above it');
   assert.equal(run.canvas.className, 'desk-theme-ripple-edge');
   assert.equal(run.canvas.dataset.from, 'dark');
-  assert.deepEqual([run.canvas.width, run.canvas.height], [2000, 1200]);
+  assert.deepEqual([run.canvas.width, run.canvas.height], [1000, 600]);
   run.frame(0.5, 0.875, 0.48);
   assert.match(overlay.style.clipPath, /^path\(evenodd, "M0 0H1000V600H0ZM.+Z"\)$/);
   const strokes = context2d.calls.filter(([name]) => name === 'stroke').length;
-  assert.equal(strokes, 21, 'ten shade passes, ten glint passes and the rim');
+  assert.equal(strokes, 7, 'three shade passes, three glint passes and the rim');
   run.dispose();
   assert.equal(run.canvas.removed, true);
   // A detached edge (snapshot path before its update callback) paints nothing.

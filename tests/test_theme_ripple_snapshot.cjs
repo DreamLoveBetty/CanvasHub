@@ -29,13 +29,14 @@ function load({ viewTransitions = true } = {}) {
     getAttribute(name) { return this.attributes[name]; },
     remove() { this.isConnected = false; log.push(['remove', this.className || this.attributes.class || tag]); },
     getContext: () => ({
-      createImageData: (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
-      putImageData: image => { if (!image || !image.data) throw new TypeError('not ImageData'); log.push(['putImageData']); },
-      setTransform() {}, clearRect() {}, save() {}, restore() {}, clip() {}, stroke() {},
+      setTransform() {}, clearRect() {}, save() {}, restore() {}, clip() {},
+      stroke() { log.push(['stroke']); },
     }),
-    toDataURL: () => 'data:image/png;base64,MAP',
+    toDataURL() {
+      log.push(['toDataURL']);
+      return 'data:image/png;base64,UNEXPECTED';
+    },
   });
-  const feImage = element('feImage');
   const documentElement = {
     dataset: {},
     animate(keyframes, options) {
@@ -53,10 +54,8 @@ function load({ viewTransitions = true } = {}) {
     body: { appendChild(node) { node.isConnected = true; log.push(['append', node.className || node.attributes.class]); } },
     createElement: tag => element(tag),
     createElementNS: (ns, tag) => {
-      const svg = element(tag);
-      Object.defineProperty(svg, 'innerHTML', { set(value) { svg.markup = value; } });
-      svg.querySelector = selector => (selector === 'feImage' ? feImage : null);
-      return svg;
+      log.push(['createElementNS', tag]);
+      return element(tag);
     },
   };
   if (viewTransitions) {
@@ -76,7 +75,7 @@ function load({ viewTransitions = true } = {}) {
   const window = {
     innerWidth: 1000,
     innerHeight: 600,
-    devicePixelRatio: 1,
+    devicePixelRatio: 2,
     CSS: { supports: () => true },
   };
   const sandbox = {
@@ -86,27 +85,11 @@ function load({ viewTransitions = true } = {}) {
   };
   vm.runInNewContext(read('frontend/scripts/desktop-theme-ripple.js'), sandbox);
   vm.runInNewContext(read('frontend/scripts/desktop-theme-ripple-snapshot.js'), sandbox);
-  return { Snapshot: window.DesktopThemeRippleSnapshot, Ripple: window.DesktopThemeRipple, document, log, animations, transitions, feImage };
+  return { Snapshot: window.DesktopThemeRippleSnapshot, Ripple: window.DesktopThemeRipple, document, log, animations, transitions };
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const ease = p => p;
-
-test('the displacement map pushes only a ring around the edge and stays neutral elsewhere', () => {
-  const { Snapshot } = load();
-  const field = Snapshot.createField({ x: 500, y: 300 }, 1000, 600, 100);
-  assert.deepEqual([field.columns, field.rows], [100, 60]);
-  const radii = new Float32Array(360).fill(200);
-  const data = Snapshot.fillDisplacement(field, radii, 1, new Uint8ClampedArray(100 * 60 * 4), 40);
-  const at = (x, y) => { const i = (Math.floor(y / 10) * 100 + Math.floor(x / 10)) * 4; return [data[i], data[i + 1], data[i + 2], data[i + 3]]; };
-  assert.deepEqual(at(505, 305), [128, 128, 128, 255], 'the click point is untouched');
-  assert.deepEqual(at(995, 305), [128, 128, 128, 255], 'far outside the ring is untouched');
-  const inside = at(675, 305);   // ~175px from the centre: just inside the edge, pushed outward
-  const outside = at(725, 305);  // ~225px: just outside, pulled back inward
-  assert.ok(inside[0] > 140 && outside[0] < 116, `${inside[0]} / ${outside[0]}`);
-  const silent = Snapshot.fillDisplacement(field, radii, 0, new Uint8ClampedArray(100 * 60 * 4), 40);
-  assert.ok(silent.every((value, index) => (index % 4 === 3 ? value === 255 : value === 128)), 'zero strength is a neutral map');
-});
 
 test('clip keyframes trace the wobbling outline from nothing to past the corners', () => {
   const { Snapshot } = load();
@@ -117,8 +100,8 @@ test('clip keyframes trace the wobbling outline from nothing to past the corners
   assert.notEqual(frames[2].clipPath, frames[3].clipPath);
 });
 
-test('a snapshot run applies the theme in the transition, scrubs the clip and cleans up', async () => {
-  const { Snapshot, document, log, animations, transitions, feImage } = load();
+test('a snapshot run applies the theme in the transition, scrubs the clip without PNG/SVG displacement overhead, and cleans up', async () => {
+  const { Snapshot, document, log, animations, transitions } = load();
   assert.equal(Snapshot.supported(), true);
   assert.equal(load({ viewTransitions: false }).Snapshot.supported(), false);
   let applied = 0;
@@ -140,15 +123,16 @@ test('a snapshot run applies the theme in the transition, scrubs the clip and cl
   assert.equal(clip.playState, 'paused');
   assert.equal(clip.currentTime, 140, 'the buffered frame is replayed once ready');
   assert.equal(run.isReady(), true);
-  assert.equal(feImage.getAttribute('href'), 'data:image/png;base64,MAP');
+  assert.equal(log.some(([name]) => name === 'toDataURL' || name === 'createElementNS'), false, 'zero per-frame PNG encoding or SVG filter overhead');
   run.frame(0.5, 0.5, 0.7);
   assert.equal(clip.currentTime, 700);
+  assert.equal(log.filter(([name]) => name === 'toDataURL').length, 0);
   run.dispose();
   assert.equal(transitions[0].skipped, true);
   assert.equal(clip.playState, 'idle');
   assert.equal(document.documentElement.dataset.themeRipple, undefined);
   assert.equal(run.canvas.isConnected, false);
-  assert.ok(log.some(([name, what]) => name === 'remove' && what === 'desk-theme-ripple-filter'));
+  assert.ok(log.some(([name, what]) => name === 'remove' && what === 'desk-theme-ripple-edge'));
   run.frame(0.9, 0.9, 1.2);
   assert.equal(clip.currentTime, 700, 'frames after dispose are ignored');
 });
@@ -174,7 +158,7 @@ test('a transition skipped before ready still releases the clock', async () => {
   assert.equal(run.isReady(), true);
 });
 
-test('preferences prefer the snapshot path, fall back to the overlay and never freeze', () => {
+test('preferences prefer the snapshot path, CSS skips SVG displacement filter, and cache keys match', () => {
   const preferences = read('frontend/scripts/desktop-preferences.js');
   assert.match(preferences, /const useSnapshot = Boolean\(snapshot\?\.supported\?\.\(\)\);/);
   assert.match(preferences, /apply: \(\) => \{\n\s*if \(state\.theme === targetTheme\) applyTheme\(targetTheme\);/);
@@ -182,8 +166,11 @@ test('preferences prefer the snapshot path, fall back to the overlay and never f
   assert.match(preferences, /catch \(error\) \{\n\s*\/\/ Never leave the page frozen mid-reveal[^\n]*\n\s*finishThemeReveal\(run, true\);/);
 
   const liquid = read('frontend/styles/desktop-liquid.css');
-  assert.match(liquid, /:root\[data-theme-ripple="snapshot"\]::view-transition-old\(root\),\n:root\[data-theme-ripple="snapshot"\]::view-transition-new\(root\) \{[^}]*animation: none;[^}]*mix-blend-mode: normal;[^}]*filter: url\(#deskThemeRippleRefraction\);/);
-  assert.match(read('frontend/styles/desktop-geometry.css'), /body\.desk-app \.desk-theme-ripple-filter \{[^}]*position: fixed;/);
+  const ruleMatch = liquid.match(/:root\[data-theme-ripple="snapshot"\]::view-transition-old\(root\),\n:root\[data-theme-ripple="snapshot"\]::view-transition-new\(root\) \{[^}]*\}/);
+  assert.ok(ruleMatch, 'snapshot view-transition rule exists');
+  assert.match(ruleMatch[0], /animation: none;\s*mix-blend-mode: normal;/);
+  assert.doesNotMatch(liquid, /deskThemeRippleRefraction/);
+  assert.doesNotMatch(read('frontend/styles/desktop-geometry.css'), /desk-theme-ripple-filter/);
 
   const html = read('frontend/desktop.html');
   assert.ok(hasCacheKey(html, 'scripts/desktop-theme-ripple-snapshot.js'));

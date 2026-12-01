@@ -1,4 +1,4 @@
-// Settings-center card for Kandinsky ImageSR 2.0: readiness, one-click prepare (isolated Python 3.12 venv + pinned weights), and progress.
+// Settings-center card for Kandinsky ImageSR 2.0: shared MLX readiness, prepare trigger, and progress.
 (function () {
   function create({ api, escapeHtml: esc, rerender, notify } = {}) {
     const state = { loaded: false, loading: false, busy: false, data: null, timer: 0, active: false, lastKey: '' };
@@ -76,7 +76,7 @@
         + reasons.map(reason => `<p class="desk-settings-form__hint">${esc(reason)}</p>`).join('')
         + progressHtml(operation)
         + `<div class="desk-settings-form__actions"><button type="button" class="${data.ready ? '' : 'is-primary'}" data-kandinsky-sr-prepare ${locked ? 'disabled' : ''}>${data.ready ? '重新准备' : '准备环境'}</button></div>`
-        + `<p class="desk-settings-form__hint">准备会创建独立 Python 3.12 环境并下载 Kandinsky-ImageSR-2.0 权重（约 ${gib(data.downloadBytes)}）。每次超分在独立后台进程单次运行，结束后立即释放内存。</p>`,
+        + `<p class="desk-settings-form__hint">复用共享 Apple Silicon MLX 环境，准备固定 MLX 推理源码并校验或下载 Kandinsky-ImageSR-2.0 权重（约 ${gib(data.downloadBytes)}）。每次超分在独立后台进程单次运行，结束后立即释放统一内存。</p>`,
         Boolean(data.ready)
       );
     }
@@ -100,7 +100,7 @@
       if (!button) return false;
       event.preventDefault();
       if (state.busy || running()) return true;
-      if (state.data?.ready && window.confirm && !window.confirm('环境已就绪，确定重新准备？会重建隔离环境并校验模型文件。')) {
+      if (state.data?.ready && window.confirm && !window.confirm('环境已就绪，确定重新准备？会重新校验共享 MLX 依赖、推理源码与模型文件。')) {
         return true;
       }
       prepare().catch(error => tell(error?.message || 'Kandinsky SR 2.0 环境准备失败', 'error'));
