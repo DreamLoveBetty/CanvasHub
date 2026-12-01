@@ -423,8 +423,8 @@
     "sha256": "28a9ac080982143a19c5307d031da140edb83ea3a5e631bca73d0b12e783f970"
    },
    "scripts/desktop-preferences.js": {
-    "v": "20261127-release2666",
-    "sha256": "26f4dab8b1586cf00a099d54494f59b56c32e739655bcc4e1241f1ad5e2d25f4"
+    "v": "20261201-release2667",
+    "sha256": "bcdd9a79a3d13ee30adbec49707100f8415889ddd76a1ddb5bc332c754bf98bb"
    },
    "scripts/desktop-progress-materials.js": {
     "v": "20261007-node-progress4",
