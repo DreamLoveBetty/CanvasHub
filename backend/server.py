@@ -1578,7 +1578,7 @@ def _normalize_comfy_base_url(value):
 def _collect_comfy_health(overrides=None):
     return _domain_services_comfy_gateway._collect_comfy_health(
         overrides, _new_comfy_session=_new_comfy_session, _normalize_comfy_base_url=_normalize_comfy_base_url,
-        get_comfy_config=get_comfy_config, time=time,
+        get_comfy_config=get_comfy_config, time=time, get_server_config=get_server_config,
     )
 
 
@@ -2559,6 +2559,7 @@ _EASYCOLAB_H3_SERVICE = EasyColabH3Service(
     get_config=_get_effective_easycolab_config, create_task=create_task, get_task=get_task,
     get_all_tasks=get_all_tasks, update_task=update_task, update_task_status=update_task_status,
     update_task_fields=update_task_fields, daily_output_dir=daily_output_dir,
+    write_prompt_sidecar=write_obsidian_prompt_sidecar,
     send_document=send_tg_document, probe_video_metadata=_probe_archive_video_metadata,
     colab_runtime=_COLAB_RUNTIME_MANAGER)
 _EASYCOLAB_H3_ROUTES = create_easycolab_h3_router(_EASYCOLAB_H3_SERVICE)
@@ -3051,7 +3052,7 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path.startswith('/image/'):
             if not self.require_auth():
                 return
-            filename = urllib.parse.unquote(path.split('/')[-1])
+            filename = urllib.parse.unquote(path[len('/image/'):])
             self.handle_image(filename)
         elif path.startswith('/video/'):
             if not self.require_auth():
@@ -3085,12 +3086,12 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
         elif path.startswith('/google_outputs/'):
             if not self.require_auth():
                 return
-            filename = urllib.parse.unquote(path.split('/')[-1])
+            filename = urllib.parse.unquote(path[len('/google_outputs/'):])
             self.handle_google_output(filename)
         elif path.startswith('/gpt_outputs/'):
             if not self.require_auth():
                 return
-            filename = urllib.parse.unquote(path.split('/')[-1])
+            filename = urllib.parse.unquote(path[len('/gpt_outputs/'):])
             self.handle_gpt_output(filename)
         elif path == '/api/comfy/workflows':
             if not self.require_auth():
@@ -3570,7 +3571,16 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
 
     def handle_desktop_workflow_save(self):
         """Save a desktop workflow JSON file (.tcflow.json or .json) to a local path."""
-        return _domain_routes_agent_routes.handle_desktop_workflow_save(self, Path=Path, _coerce_bool=_coerce_bool, json=json, os=os, uuid=uuid)
+        return _domain_routes_agent_routes.handle_desktop_workflow_save(
+            self,
+            Path=Path,
+            _coerce_bool=_coerce_bool,
+            json=json,
+            os=os,
+            uuid=uuid,
+            APP_DATA_DIR=APP_DATA_DIR,
+            PROJECT_ROOT=PROJECT_ROOT,
+        )
 
     def handle_layout_fonts(self):
         """Compatibility entrypoint; resolve the font directory per request."""

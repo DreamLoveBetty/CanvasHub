@@ -8,6 +8,20 @@ from __future__ import annotations
 from ..services.comfy_gateway import ComfyPromptRejected, describe_comfy_rejection
 from ..services.comfy_audio import normalize_audio_input_names
 from ..services.comfy_video import normalize_video_input_names
+from .http_responses import PayloadTooLargeError
+
+
+def _read_bounded_json_body(handler, max_bytes, *, json):
+    try:
+        content_length = int(handler.headers.get('Content-Length', 0) or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Content-Length 无效') from exc
+    if content_length < 0:
+        raise ValueError('Content-Length 无效')
+    if content_length > max_bytes:
+        raise PayloadTooLargeError('请求体过大')
+    body = handler.rfile.read(content_length)
+    return json.loads(body or b'{}')
 
 
 def handle_upscale_run(
@@ -28,9 +42,7 @@ def handle_upscale_run(
 ):
     """处理本地高清放大请求。"""
     try:
-        content_length = int(handler.headers.get('Content-Length', 0))
-        body = handler.rfile.read(content_length)
-        data = json.loads(body or b'{}')
+        data = _read_bounded_json_body(handler, 128 * 1024 * 1024, json=json)
 
         images = data.get('images', [])
         if not isinstance(images, list):
@@ -73,6 +85,8 @@ def handle_upscale_run(
             "message": "已提交高清放大任务，请等待...",
             "type": "upscale",
         }, 202)
+    except PayloadTooLargeError as e:
+        handler.send_json({'error': str(e)}, 413)
     except ValueError as e:
         handler.send_json({'error': str(e)}, 400)
     except Exception as e:
@@ -176,9 +190,7 @@ def handle_comfy_run(
 ):
     """将前端请求转发到远端 ComfyUI /prompt"""
     try:
-        content_length = int(handler.headers.get('Content-Length', 0))
-        body = handler.rfile.read(content_length)
-        data = json.loads(body or b'{}')
+        data = _read_bounded_json_body(handler, 128 * 1024 * 1024, json=json)
 
         workflow_name = data.get('workflow', '')
         prompt = data.get('prompt', '')
@@ -310,6 +322,8 @@ def handle_comfy_run(
         })
     except FileNotFoundError as e:
         handler.send_json({"error": str(e)}, 404)
+    except PayloadTooLargeError as e:
+        handler.send_json({"error": str(e)}, 413)
     except ValueError as e:
         handler.send_json({"error": str(e)}, 400)
     except Exception as e:
@@ -363,9 +377,7 @@ def handle_comfy_send_tg(handler, *, Path, _fetch_comfy_binary, json, os, send_t
     """下载远端 ComfyUI 结果并无损发送到 Telegram"""
     temp_path = None
     try:
-        content_length = int(handler.headers.get('Content-Length', 0))
-        body = handler.rfile.read(content_length)
-        data = json.loads(body or b'{}')
+        data = _read_bounded_json_body(handler, 1 * 1024 * 1024, json=json)
 
         filename = str(data.get('filename', '')).strip()
         subfolder = data.get('subfolder', '')
@@ -395,6 +407,10 @@ def handle_comfy_send_tg(handler, *, Path, _fetch_comfy_binary, json, os, send_t
             raise RuntimeError('Telegram 发送失败')
 
         handler.send_json({"ok": True})
+    except PayloadTooLargeError as e:
+        handler.send_json({"error": str(e)}, 413)
+    except ValueError as e:
+        handler.send_json({"error": str(e)}, 400)
     except Exception as e:
         print(f"❌ Comfy send_tg failed: {e}")
         handler.send_json({"error": str(e)}, 500)

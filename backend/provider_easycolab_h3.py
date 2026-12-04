@@ -5,6 +5,7 @@ No Canvas, database, or local storage dependency belongs in this module.
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
@@ -247,11 +248,28 @@ def snap_multiple_of_32(value: Any, *, default: int, minimum: int, maximum: int)
     return max(minimum, min(maximum, snapped))
 
 
+def _is_blocked_metadata_host(hostname: str) -> bool:
+    host = str(hostname or "").strip().strip("[]").rstrip(".").lower()
+    if not host:
+        return True
+    if host in {"metadata", "metadata.google.internal", "metadata.goog", "instance-data"}:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_link_local
+
+
 def _validate_base_url(base_url: str) -> str:
     cleaned = str(base_url or "").strip().rstrip("/")
     parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError("EasyColab 服务地址必须是有效的 http:// 或 https:// 地址")
+        raise ValueError("Colab 云端服务地址必须是有效的 http:// 或 https:// 地址")
+    if _is_blocked_metadata_host(parsed.hostname or ""):
+        raise ValueError("不允许访问云元数据或链路本地地址")
     return cleaned
 
 
@@ -280,31 +298,42 @@ class EasyColabH3Client:
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         headers = self._headers()
-        kwargs: dict[str, Any] = {"headers": headers, "timeout": timeout or self.timeout}
+        kwargs: dict[str, Any] = {
+            "headers": headers,
+            "timeout": timeout or self.timeout,
+            "allow_redirects": False,
+        }
         if payload is not None:
             headers["Content-Type"] = "application/json"
             kwargs["json"] = payload
         response = requests.request(method, url, **kwargs)
         try:
-            body = response.json()
-        except (ValueError, requests.exceptions.JSONDecodeError) as exc:
+            if 300 <= int(getattr(response, "status_code", 0) or 0) < 400:
+                raise RuntimeError(f"Colab 云端拒绝重定向响应（HTTP {response.status_code}）")
+            try:
+                body = response.json()
+            except (ValueError, requests.exceptions.JSONDecodeError) as exc:
+                if response.status_code == 401:
+                    raise RuntimeError("Colab 云端鉴权失败，请检查管理密码") from exc
+                if response.status_code == 404 and "no interface is running" in (response.text or "").lower():
+                    raise RuntimeError(
+                        "Colab 云端隧道地址已失效或服务未运行（HTTP 404），请确认 Colab 云端正在运行，并在设置中清空固定服务地址以自动读取本机会话"
+                    ) from exc
+                raise RuntimeError(f"Colab 云端返回了非 JSON 响应（HTTP {response.status_code}）") from exc
             if response.status_code == 401:
-                raise RuntimeError("EasyColab 鉴权失败，请检查管理密码") from exc
-            if response.status_code == 404 and "no interface is running" in (response.text or "").lower():
-                raise RuntimeError(
-                    "EasyColab 隧道地址已失效或服务未运行（HTTP 404），请确认 EasyColab 正在运行，并在设置中清空固定服务地址以自动读取本机会话"
-                ) from exc
-            raise RuntimeError(f"EasyColab 返回了非 JSON 响应（HTTP {response.status_code}）") from exc
-        if response.status_code == 401:
-            raise RuntimeError("EasyColab 鉴权失败，请检查管理密码")
-        if not response.ok:
-            detail = ""
-            if isinstance(body, dict):
-                detail = str(body.get("detail") or body.get("message") or body.get("error") or "")[:300]
-            raise RuntimeError(detail or f"EasyColab 请求失败（HTTP {response.status_code}）")
-        if not isinstance(body, dict):
-            raise RuntimeError("EasyColab 响应格式无效")
-        return body
+                raise RuntimeError("Colab 云端鉴权失败，请检查管理密码")
+            if not response.ok:
+                detail = ""
+                if isinstance(body, dict):
+                    detail = str(body.get("detail") or body.get("message") or body.get("error") or "")[:300]
+                raise RuntimeError(detail or f"Colab 云端请求失败（HTTP {response.status_code}）")
+            if not isinstance(body, dict):
+                raise RuntimeError("Colab 云端响应格式无效")
+            return body
+        finally:
+            close_response = getattr(response, "close", None)
+            if callable(close_response):
+                close_response()
 
     def status(self, model_id: str | None = None, *, touch: bool = False) -> dict[str, Any]:
         params = []
@@ -421,13 +450,13 @@ class EasyColabH3Client:
     def generate(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = self._request_json("POST", "/minimax_api/generate", payload=payload, timeout=120)
         if result.get("status") == "failed" or not result.get("job_id") or result.get("job_id") == "none":
-            raise RuntimeError(str(result.get("message") or "EasyColab 拒绝了生成请求")[:300])
+            raise RuntimeError(str(result.get("message") or "Colab 云端拒绝了生成请求")[:300])
         return result
 
     def job_status(self, job_id: str) -> dict[str, Any]:
         safe_id = quote(str(job_id or "").strip(), safe="")
         if not safe_id:
-            raise ValueError("缺少 EasyColab 任务 ID")
+            raise ValueError("缺少 Colab 云端任务 ID")
         return self._request_json("GET", f"/minimax_api/job/{safe_id}", timeout=20)
 
     def cancel(self) -> dict[str, Any]:
@@ -439,12 +468,12 @@ class EasyColabH3Client:
     def _resolve_media_url(self, media_path_or_url: str) -> str:
         raw = str(media_path_or_url or "").strip()
         if not raw:
-            raise ValueError("缺少 EasyColab 输出媒体路径")
+            raise ValueError("缺少 Colab 云端输出媒体路径")
         base_parsed = urlparse(self.base_url)
         if raw.startswith(("http://", "https://")):
             target = urlparse(raw)
             if target.scheme != base_parsed.scheme or target.netloc != base_parsed.netloc:
-                raise RuntimeError("拒绝下载非当前 EasyColab 服务来源的媒体文件")
+                raise RuntimeError("拒绝下载非当前 Colab 云端服务来源的媒体文件")
             return raw
         if not raw.startswith("/"):
             raw = f"/minimax_api/media/{quote(raw, safe='')}"
@@ -460,9 +489,11 @@ class EasyColabH3Client:
             timeout=(15, 300),
         ) as response:
             if response.status_code == 401:
-                raise RuntimeError("EasyColab 鉴权失败，无法下载生成结果")
+                raise RuntimeError("Colab 云端鉴权失败，无法下载生成结果")
+            if 300 <= int(getattr(response, "status_code", 0) or 0) < 400:
+                raise RuntimeError(f"Colab 云端拒绝重定向响应（HTTP {response.status_code}）")
             if not response.ok:
-                raise RuntimeError(f"EasyColab 媒体下载失败（HTTP {response.status_code}）")
+                raise RuntimeError(f"Colab 云端媒体下载失败（HTTP {response.status_code}）")
             content_type = str(response.headers.get("Content-Type") or "application/octet-stream")
             chunks = []
             total = 0
@@ -471,9 +502,9 @@ class EasyColabH3Client:
                     continue
                 total += len(chunk)
                 if total > max_bytes:
-                    raise RuntimeError("EasyColab 返回的媒体文件超过允许大小上限")
+                    raise RuntimeError("Colab 云端返回的媒体文件超过允许大小上限")
                 chunks.append(chunk)
         content = b"".join(chunks)
         if not content:
-            raise RuntimeError("EasyColab 返回了空的媒体文件")
+            raise RuntimeError("Colab 云端返回了空的媒体文件")
         return content, content_type, url

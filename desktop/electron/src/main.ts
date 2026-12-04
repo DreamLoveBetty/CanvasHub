@@ -284,6 +284,14 @@ async function authenticateDesktopSession(baseUrl: string, password: string): Pr
   });
 }
 
+function isSameOriginUrl(rawUrl: string, baseUrl: string): boolean {
+  try {
+    return new URL(rawUrl).origin === new URL(baseUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
 function createMainWindow(baseUrl: string): BrowserWindow {
   const window = new BrowserWindow({
     width: 1440,
@@ -301,11 +309,11 @@ function createMainWindow(baseUrl: string): BrowserWindow {
     },
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url) && !url.startsWith(baseUrl)) shell.openExternal(url);
+    if (/^https?:\/\//i.test(url) && !isSameOriginUrl(url, baseUrl)) shell.openExternal(url);
     return { action: 'deny' };
   });
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(baseUrl)) {
+    if (!isSameOriginUrl(url, baseUrl)) {
       event.preventDefault();
       if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     }

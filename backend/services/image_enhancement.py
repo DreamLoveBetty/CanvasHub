@@ -177,6 +177,7 @@ def process_image_enhancement_task(
         })
 
         telegram_success = False
+        telegram_error = ''
         if is_task_canceled(task_id):
             raise RuntimeError(f'{label}任务已取消')
         if telegram_enabled:
@@ -187,44 +188,96 @@ def process_image_enhancement_task(
             if prompt_line:
                 caption = f"{caption}\n{prompt_line[:400]}"
             try:
-                send_tg_document(output_path, caption=caption[:1000])
-                telegram_success = True
+                sent = send_tg_document(output_path, caption=caption[:1000])
+                if sent is False:
+                    telegram_error = 'Telegram 发送失败'
+                else:
+                    telegram_success = True
             except Exception as exc:
+                telegram_error = str(exc) or 'Telegram 发送失败'
                 print(f"❌ 高清放大 Telegram 发送失败：{exc}")
         else:
             update_task_status(task_id, 'processing', 'Telegram 已关闭，正在整理高清结果...', stage='saving', progress=98)
             _record_generation_event(task_id, 'telegram_send_skipped', '已按节点开关跳过 Telegram', stage='saving')
 
-        if telegram_success or not telegram_enabled:
-            progress_text = f'{label}完成' if telegram_enabled else f'{label}完成，已按节点开关跳过 Telegram'
-            final_status = 'succeeded' if telegram_enabled else 'succeeded_no_telegram'
-        else:
-            progress_text = f'{label}完成，但 Telegram 发送失败'
-            final_status = 'succeeded_no_telegram'
-
         if is_task_canceled(task_id):
             raise RuntimeError(f'{label}任务已取消')
-        _finalize_generation_task(
-            task_id,
-            final_status,
-            run_id=run_id,
-            provider=task_provider,
-            route=task_route,
-            task_type=task_kind,
-            result_file=filename,
-            stage='done',
-            progress_text=progress_text,
-            result_files=[filename],
-            image_count=1,
-            extra={
-                'model': result_meta.model,
-                'scale': result_meta.scale,
-                'device': result_meta.device,
-                'output_size': f'{result_meta.output_width}x{result_meta.output_height}',
-            },
-        )
-        _record_generation_event(task_id, 'run_succeeded', progress_text, stage='done', payload={'provider': task_provider, 'route': task_route, 'model': model_name, 'scale': result_meta.scale})
-        send_status_notification(task_id, f'✅ {label}完成！', '🎉')
+
+        if telegram_enabled and not telegram_success:
+            progress_text = f'{label}完成，但 Telegram 发送失败'
+            error_detail = telegram_error or 'Telegram 发送失败'
+            error_info = _translate_generation_failure(
+                task_id,
+                error_detail,
+                provider=task_provider,
+                route=task_route,
+                task_type=task_kind,
+                stage='telegram_failed',
+                exception_name='TelegramSendFailed',
+            )
+            _finalize_generation_task(
+                task_id,
+                'telegram_failed',
+                run_id=run_id,
+                provider=task_provider,
+                route=task_route,
+                task_type=task_kind,
+                result_file=filename,
+                stage='telegram_failed',
+                progress_text=progress_text,
+                result_files=[filename],
+                image_count=1,
+                error_info=error_info,
+                error_type='TelegramSendFailed',
+                extra={
+                    'model': result_meta.model,
+                    'scale': result_meta.scale,
+                    'device': result_meta.device,
+                    'output_size': f'{result_meta.output_width}x{result_meta.output_height}',
+                    'telegram_error': error_detail,
+                },
+            )
+            _record_generation_event(
+                task_id,
+                'telegram_send_failed',
+                progress_text,
+                stage='telegram_failed',
+                severity='error',
+                payload={'provider': task_provider, 'route': task_route, 'model': model_name, 'scale': result_meta.scale, 'error': error_detail},
+            )
+            _record_generation_event(
+                task_id,
+                'run_telegram_failed',
+                progress_text,
+                stage='telegram_failed',
+                severity='error',
+                payload={'provider': task_provider, 'route': task_route, 'model': model_name, 'scale': result_meta.scale, 'error': error_detail},
+            )
+            send_status_notification(task_id, f'⚠️ {progress_text}', '⚠️')
+        else:
+            progress_text = f'{label}完成' if telegram_enabled else f'{label}完成，已按节点开关跳过 Telegram'
+            final_status = 'succeeded' if telegram_enabled else 'succeeded_no_telegram'
+            _finalize_generation_task(
+                task_id,
+                final_status,
+                run_id=run_id,
+                provider=task_provider,
+                route=task_route,
+                task_type=task_kind,
+                result_file=filename,
+                stage='done',
+                progress_text=progress_text,
+                result_files=[filename],
+                image_count=1,
+                extra={
+                    'model': result_meta.model,
+                    'scale': result_meta.scale,
+                    'device': result_meta.device,
+                    'output_size': f'{result_meta.output_width}x{result_meta.output_height}',
+                },
+            )
+            _record_generation_event(task_id, 'run_succeeded', progress_text, stage='done', payload={'provider': task_provider, 'route': task_route, 'model': model_name, 'scale': result_meta.scale})
+            send_status_notification(task_id, f'✅ {label}完成！', '🎉')
     except Exception as e:
         if is_task_canceled(task_id):
             _finalize_generation_task(task_id, 'canceled', run_id=run_id,

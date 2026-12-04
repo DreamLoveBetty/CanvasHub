@@ -30,6 +30,29 @@
     return String(Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0).padStart(3, '0');
   }
 
+  function safeHttpUrl(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    try {
+      const parsed = new URL(text);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? text : '';
+    } catch (_err) {
+      return '';
+    }
+  }
+
+  function normalizeUpdateInfo(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      ok: Boolean(raw.ok),
+      hasUpdates: Boolean(raw.has_updates ?? raw.hasUpdates),
+      localSynced: Boolean(raw.local_synced ?? raw.localSynced),
+      newVolumes: Number(raw.new_volumes ?? raw.newVolumes ?? 0),
+      missingImages: Number(raw.missing_images ?? raw.missingImages ?? 0),
+      totalImages: Number(raw.total_images ?? raw.totalImages ?? 0)
+    };
+  }
+
   function normalizeRun(run) {
     if (!run || typeof run !== 'object') return null;
     const progressPercent = Number(run.progress_percent ?? run.progressPercent ?? 0);
@@ -87,7 +110,7 @@
           series: String(v.series || ''),
           vol: Number(v.vol || 0),
           date: String(v.date || ''),
-          url: String(v.url || ''),
+          url: safeHttpUrl(v.url),
           themeZh: String(v.theme_zh ?? v.themeZh ?? ''),
           themeEn: String(v.theme_en ?? v.themeEn ?? ''),
           tags: Array.isArray(v.tags) ? v.tags.map(t => String(t || '').trim()).filter(Boolean) : [],
@@ -114,7 +137,7 @@
       repoUrl: String(source.repo_url ?? source.repoUrl ?? ''),
       rawBase: String(source.raw_base ?? source.rawBase ?? ''),
       source: String(source.source || ''),
-      sourceUrl: String(source.source_url ?? source.sourceUrl ?? ''),
+      sourceUrl: safeHttpUrl(source.source_url ?? source.sourceUrl ?? ''),
       generated: String(source.generated || ''),
       syncedAt: String(source.synced_at ?? source.syncedAt ?? ''),
       prefix: String(source.prefix || DEFAULT_PREFIX),
@@ -235,6 +258,7 @@
     let checkingUpdates = false;
     let syncRun = null;
     let syncPollTimer = 0;
+    let syncPollGen = 0;
     let loadRequestId = 0;
 
     let activeVolume = null;
@@ -250,6 +274,7 @@
     }
 
     function stopSyncPolling() {
+      syncPollGen += 1;
       if (syncPollTimer) {
         window.clearTimeout(syncPollTimer);
         syncPollTimer = 0;
@@ -258,16 +283,19 @@
 
     function scheduleSyncPoll(runId) {
       stopSyncPolling();
-      if (!runId) return;
+      if (!runId || !root?.isConnected) return;
+      const gen = syncPollGen;
       syncPollTimer = window.setTimeout(() => {
-        pollSyncRun(runId).catch(() => {});
+        if (gen !== syncPollGen || !root?.isConnected) return;
+        pollSyncRun(runId, gen).catch(() => {});
       }, SYNC_POLL_MS);
     }
 
-    async function pollSyncRun(runId) {
-      if (!runId) return;
+    async function pollSyncRun(runId, expectedGen = syncPollGen) {
+      if (!runId || expectedGen !== syncPollGen || !root?.isConnected) return;
       try {
         const data = await api.getMioArchiveSyncRun(runId);
+        if (expectedGen !== syncPollGen || !root?.isConnected) return;
         const nextRun = normalizeRun(data?.run);
         if (!nextRun) {
           syncRun = null;
@@ -283,7 +311,7 @@
         stopSyncPolling();
         if (nextRun.status === 'completed') {
           notify?.(nextRun.message || 'Mio 档案同步完成。');
-          updateInfo = { ...(updateInfo || {}), has_updates: false, missing_images: 0 };
+          updateInfo = { ...(updateInfo || {}), hasUpdates: false, missingImages: 0 };
           await loadLibrary({ checkUpdates: false });
         } else if (nextRun.status === 'cancelled') {
           notify?.(nextRun.message || '已停止 Mio 档案同步。');
@@ -292,6 +320,7 @@
           showError?.(new Error(nextRun.message || 'Mio 档案同步失败'));
         }
       } catch (err) {
+        if (expectedGen !== syncPollGen || !root?.isConnected) return;
         stopSyncPolling();
         showError?.(err);
       }
@@ -328,17 +357,20 @@
     }
 
     async function runUpdateCheck({ silent = false } = {}) {
-      if (checkingUpdates) return updateInfo;
+      if (checkingUpdates || !root?.isConnected) return updateInfo;
+      const gen = syncPollGen;
       checkingUpdates = true;
       paintWorkspace();
       try {
         const res = await api.checkMioArchiveUpdates();
-        updateInfo = res || null;
+        if (gen !== syncPollGen || !root?.isConnected) return null;
+        const normalized = normalizeUpdateInfo(res);
+        updateInfo = normalized;
         if (!silent) {
-          if (res?.has_updates) {
+          if (normalized?.hasUpdates) {
             const parts = [];
-            if (res.new_volumes > 0) parts.push(`${res.new_volumes} 卷有更新`);
-            if (res.missing_images > 0) parts.push(`${res.missing_images} 张待补齐`);
+            if (normalized.newVolumes > 0) parts.push(`${normalized.newVolumes} 卷有更新`);
+            if (normalized.missingImages > 0) parts.push(`${normalized.missingImages} 张待补齐`);
             notify?.(`发现可同步内容${parts.length ? `（${parts.join('，')}）` : ''}。`);
           } else {
             notify?.('Mio 档案已是最新版本。');
@@ -346,18 +378,23 @@
         }
         return res;
       } catch (err) {
+        if (gen !== syncPollGen || !root?.isConnected) return null;
         if (!silent) showError?.(err);
         return null;
       } finally {
         checkingUpdates = false;
-        paintWorkspace();
+        if (gen === syncPollGen && root?.isConnected) {
+          paintWorkspace();
+        }
       }
     }
 
     async function startSync({ force = false } = {}) {
-      if (isRunActive(syncRun)) return;
+      if (isRunActive(syncRun) || !root?.isConnected) return;
+      const gen = syncPollGen;
       try {
         const res = await api.startMioArchiveSync({ force });
+        if (gen !== syncPollGen || !root?.isConnected) return;
         const run = normalizeRun(res?.run);
         if (!run) throw new Error('未能启动 Mio 档案同步任务');
         syncRun = run;
@@ -368,17 +405,21 @@
           await loadLibrary({ checkUpdates: false });
         }
       } catch (err) {
+        if (gen !== syncPollGen || !root?.isConnected) return;
         showError?.(err);
       }
     }
 
     async function stopSync() {
       if (!syncRun?.runId) return;
+      const gen = syncPollGen;
       try {
         const res = await api.stopMioArchiveSync(syncRun.runId);
+        if (gen !== syncPollGen || !root?.isConnected) return;
         if (res?.run) syncRun = normalizeRun(res.run);
         paintWorkspace();
       } catch (err) {
+        if (gen !== syncPollGen || !root?.isConnected) return;
         showError?.(err);
       }
     }
@@ -467,7 +508,7 @@
         (acc, v) => acc + (v.matchedItems ? v.matchedItems.length : (v.items || []).length),
         0
       );
-      const hasUpdates = Boolean(updateInfo?.has_updates) || counts.missingImages > 0;
+      const hasUpdates = Boolean(updateInfo?.hasUpdates) || counts.missingImages > 0;
       const countText = library?.synced
         ? (mode === 'volumes'
           ? `${pad2(filteredVols.length)} 卷 · ${pad3(visibleItemsCount)} 件`
@@ -547,7 +588,7 @@
                 <span>${esc(vol.themeZh)}${vol.date ? ` · ${esc(vol.date)}` : ''}</span>
                 <div class="desk-mio-flathead__actions">
                   <button type="button" class="desk-mio-link-btn" data-mio-open-vol="${esc(vol.slug)}">查看九宫格</button>
-                  ${vol.url ? `<a href="${esc(vol.url)}" target="_blank" rel="noopener noreferrer">原帖 ↗</a>` : ''}
+                  ${safeHttpUrl(vol.url) ? `<a href="${esc(safeHttpUrl(vol.url))}" target="_blank" rel="noopener noreferrer">原帖 ↗</a>` : ''}
                 </div>
               </div>
               <div class="desk-mio-flatgrid">
@@ -582,7 +623,7 @@
               <span class="desk-mio__count">${esc(countText)}</span>
               ${library?.generated ? `<span class="desk-mio__date">源库 ${esc(library.generated)}</span>` : ''}
               ${counts.missingImages > 0 ? `<span class="desk-mio__badge-warn">待下载 ${counts.missingImages} 张</span>` : ''}
-              ${updateInfo?.has_updates && counts.missingImages === 0 ? `<span class="desk-mio__badge-update">发现新卷</span>` : ''}
+              ${updateInfo?.hasUpdates && counts.missingImages === 0 ? `<span class="desk-mio__badge-update">发现新卷</span>` : ''}
             </div>
             <div class="desk-mio__bar-actions">
               ${library?.synced ? `<button type="button" class="desk-mio__viewswitch" data-mio-action="toggle-mode">${mode === 'volumes' ? `平铺 ${visibleItemsCount} 件 ↓` : '回到分卷 ↑'}</button>` : ''}
@@ -656,7 +697,7 @@
           <div class="desk-mio-vol-modal__mmeta">
             <span>${esc(vol.date || '')}</span>
             <span>${items.length} 件</span>
-            ${vol.url ? `<a href="${esc(vol.url)}" target="_blank" rel="noopener noreferrer">在 X 查看原帖 ↗</a>` : ''}
+            ${safeHttpUrl(vol.url) ? `<a href="${esc(safeHttpUrl(vol.url))}" target="_blank" rel="noopener noreferrer">在 X 查看原帖 ↗</a>` : ''}
             ${sheetOrig ? `<button type="button" class="desk-mio-inline-action" data-mio-send-sheet="${esc(vol.slug)}">发送九宫格到画布</button>` : ''}
           </div>
           <div class="desk-mio-vol-modal__mgrid">
@@ -767,9 +808,9 @@
             前缀（可选）：${esc(prefix)}。写实模型可改用 photorealistic, 35mm photo。<br>
             提示词只描述姿势/服装/发型，人物与画风请自行替换。
           </div>
-          ${vol.url ? `
+          ${safeHttpUrl(vol.url) ? `
             <div class="desk-mio-iv__block">
-              <a class="desk-mio-iv__xlink" href="${esc(vol.url)}" target="_blank" rel="noopener noreferrer">在 X 查看原帖 ↗</a>
+              <a class="desk-mio-iv__xlink" href="${esc(safeHttpUrl(vol.url))}" target="_blank" rel="noopener noreferrer">在 X 查看原帖 ↗</a>
             </div>
           ` : ''}
         </div>
@@ -1071,6 +1112,14 @@
       stopSyncPolling();
       gridController?.abort();
       gridController = null;
+      closeModals();
+      modalController?.abort();
+      modalController = null;
+      modalHost?.remove?.();
+      modalHost = null;
+      volModalEl = null;
+      itemModalEl = null;
+      lightboxEl = null;
       root?.classList.remove('desk-gallery-mio');
       root = null;
     }
@@ -1097,8 +1146,10 @@
   window.DesktopGalleryMio = Object.freeze({
     create,
     normalizeLibrary,
+    normalizeUpdateInfo,
     filterVolumes,
     buildPromptTokens,
-    resolvePromptZh
+    resolvePromptZh,
+    safeHttpUrl
   });
 })();

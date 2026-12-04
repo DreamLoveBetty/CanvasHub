@@ -192,3 +192,51 @@ class DiscoveryDiagnosticsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([item['authuser'] for item in found], [0, 1])
         self.assertGreaterEqual(len(self.calls), 2)
         self._assert_clean(_public_text(self.WebError('ok', 200, 'ok')))
+
+    async def test_expired_error_logs_at_warning_level(self):
+        from sidecars.google_web.accounts import expired_error
+        with self.assertLogs('sidecars.google_web.accounts', level='WARNING') as captured:
+            err = expired_error({'primary_reason': 'login_wall', 'valid_count': 0})
+        self.assertEqual(err.code, 'web_auth_expired')
+        self.assertTrue(any('login_wall' in msg for msg in captured.output))
+
+
+class GoogleWebRouteErrorForwardingTest(unittest.TestCase):
+    def test_router_forwards_structured_error_code_with_502_never_401(self):
+        import io
+        from backend.routes.google_pool_routes import create_router
+        from backend.services.google_pool import GooglePoolClient
+
+        class SidecarResponse:
+            status_code = 401
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def json(self):
+                return {
+                    'error': '所选会话未找到已登录的 Gemini 账号',
+                    'error_code': 'web_auth_expired',
+                    'details': {'discovery': {'primary_reason': 'login_wall', 'slots_tried': 2, 'secret_leak': 'drop-me'}},
+                }
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+            def request(self, *_args, **_kwargs):
+                return SidecarResponse()
+
+        client = GooglePoolClient(lambda: {'base_url': 'http://fixture', 'auth_key': 'synthetic'}, session_factory=Session, domain='google-web')
+        router = create_router(client, domain='google-web')
+        sent = {}
+        payload_bytes = b'{"profile":"Default"}'
+        handler = type('Handler', (), {
+            'headers': {'Content-Length': str(len(payload_bytes))},
+            'rfile': io.BytesIO(payload_bytes),
+            'require_auth': lambda _self: True,
+            'send_json': lambda _self, body, status=200: sent.update(body=body, status=status),
+        })()
+        handled = router.dispatch(handler, 'POST', '/api/google-web/browser-import')
+        self.assertTrue(handled)
+        self.assertEqual(sent['status'], 502)
+        self.assertEqual(sent['body']['error_code'], 'web_auth_expired')
+        self.assertEqual(sent['body']['details']['discovery']['primary_reason'], 'login_wall')
+        self.assertNotIn('secret_leak', sent['body']['details']['discovery'])

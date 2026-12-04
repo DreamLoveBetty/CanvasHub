@@ -179,6 +179,32 @@ class OriginalImageContextTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.calls), 1, 'An HTTP-200 rejection must not loop or resubmit generation')
         self.assertNotIn('$synthetic', json.dumps(provenance))
 
+    async def test_pro_image_uses_native_tool_payload_and_supported_aspect_ratio(self):
+        sent = []
+        client = self.client(modes=(True, True))
+        original_stream = client.client.stream
+
+        def capture_stream(method, url, **kwargs):
+            sent.append(json.loads(json.loads(kwargs['data']['f.req'])[1]))
+            return original_stream(method, url, **kwargs)
+
+        client.client.stream = capture_stream
+        await client.generate_content('synthetic', temporary=True, pro_image=True, aspect_ratio='16:9')
+        await client.generate_content('synthetic', temporary=True, pro_image=True, aspect_ratio='5:4')
+        self.assertEqual(len(sent), 2)
+        supported = sent[0]
+        self.assertEqual(len(supported), 81)
+        self.assertEqual(supported[49], 14)
+        self.assertEqual(supported[68], 1)
+        self.assertIsNone(supported[72])
+        self.assertEqual(supported[79], 1)
+        self.assertEqual(supported[80], 1)
+        self.assertEqual(supported[0][9][6][1], [None, '16:9'])
+        unsupported = sent[1]
+        self.assertEqual(len(unsupported), 81)
+        self.assertEqual(unsupported[49], 14)
+        self.assertEqual(len(unsupported[0]), 7)
+
 
 if __name__ == '__main__':
     unittest.main()

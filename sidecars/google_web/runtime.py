@@ -43,6 +43,9 @@ class WebRuntime:
         elif action == 'browser-profiles':
             from .browser import profiles
             return {'ok': True, 'items': profiles()}
+        elif action == 'browser-open':
+            from .browser import open_profile_login
+            return await asyncio.to_thread(open_profile_login, body.get('profile'))
         elif action == 'browser-preview':
             if self.pool.inflight or self.pool.maintenance:
                 raise WebError('Web 任务运行中，请稍后导入 Cookie', 409, 'account_busy')

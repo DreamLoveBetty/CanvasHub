@@ -24,6 +24,8 @@ from .constants import (
     TEMPORARY_CHAT_FLAG_INDEX,
     STREAMING_FLAG_INDEX,
     GEM_FLAG_INDEX,
+    TOOL_FLAG_INDEX,
+    IMAGE_GENERATION_TOOL_FLAG,
     CARD_CONTENT_RE,
     ARTIFACTS_RE,
     DEFAULT_METADATA,
@@ -66,6 +68,8 @@ from .utils import (
     upload_file,
     logger,
 )
+
+_SUPPORTED_IMAGE_ASPECT_RATIOS = ("1:1", "9:16", "16:9", "3:4", "4:3", "2:3", "21:9", "1:8", "8:1")
 
 
 class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
@@ -552,6 +556,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         temporary: bool = False,
         deep_research: bool = False,
         pro_image: bool = False,
+        aspect_ratio: str | None = None,
         **kwargs,
     ) -> ModelOutput:
         """
@@ -645,6 +650,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                 session_state=session_state,
                 deep_research=deep_research,
                 pro_image=pro_image,
+                aspect_ratio=aspect_ratio,
                 **kwargs,
             ):
                 if output is None:
@@ -685,6 +691,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         temporary: bool = False,
         deep_research: bool = False,
         pro_image: bool = False,
+        aspect_ratio: str | None = None,
         **kwargs,
     ) -> AsyncGenerator[ModelOutput, None]:
         """
@@ -769,6 +776,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                 session_state=session_state,
                 deep_research=deep_research,
                 pro_image=pro_image,
+                aspect_ratio=aspect_ratio,
                 **kwargs,
             ):
                 yield output
@@ -795,6 +803,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         session_state: dict[str, Any] | None = None,
         deep_research: bool = False,
         pro_image: bool = False,
+        aspect_ratio: str | None = None,
         **kwargs,
     ) -> AsyncGenerator[ModelOutput, None]:
         """
@@ -854,8 +863,8 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
             0,
         ]
 
-        if pro_image:
-            message_content.extend([None, None, [None, None, None, None, None, None, [None, [1]]]])
+        if pro_image and aspect_ratio in _SUPPORTED_IMAGE_ASPECT_RATIOS:
+            message_content.extend([None, None, [None, None, None, None, None, None, [None, [None, aspect_ratio]]]])
 
         params: dict[str, Any] = {"hl": self.language, "_reqid": _reqid, "rt": "c", "authuser": self.authuser}
         if self.build_label:
@@ -865,7 +874,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
 
         while True:
             try:
-                inner_req_list: list[Any] = [None] * (80 if pro_image else 69)
+                inner_req_list: list[Any] = [None] * (81 if pro_image else 69)
                 inner_req_list[0] = message_content
                 inner_req_list[1] = [self.language]
                 inner_req_list[2] = chat.metadata if chat else DEFAULT_METADATA
@@ -886,17 +895,19 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                 if temporary:
                     inner_req_list[TEMPORARY_CHAT_FLAG_INDEX] = 1
                 if deep_research:
-                    inner_req_list[49] = 1
+                    inner_req_list[TOOL_FLAG_INDEX] = 1
                 inner_req_list[53] = 0
                 if deep_research:
                     inner_req_list[54] = [[[[[1]]]]]
                     inner_req_list[55] = [[1]]
                 inner_req_list[61] = []
-                inner_req_list[68] = 2
+                inner_req_list[68] = 1 if pro_image else 2
 
                 if pro_image:
-                    inner_req_list[72] = 7
-                    inner_req_list[79] = 3
+                    if not deep_research:
+                        inner_req_list[TOOL_FLAG_INDEX] = IMAGE_GENERATION_TOOL_FLAG
+                    inner_req_list[79] = 1
+                    inner_req_list[80] = 1
 
                 uuid_val = str(uuid.uuid4()).upper()
 
@@ -947,6 +958,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
 
                     is_thinking = False
                     is_queueing = False
+                    image_tool_started = False
                     has_candidates = False
                     is_completed = False  # Check if this conversation turn has been fully answered.
                     is_final_chunk = False  # Check if this turn is saved to history and marked complete or still pending (e.g., video generation).
@@ -956,7 +968,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                     async def _process_parts(
                         parts: list[Any],
                     ) -> AsyncGenerator[ModelOutput, None]:
-                        nonlocal is_thinking, is_queueing, has_candidates, is_completed, is_final_chunk, cid, rid
+                        nonlocal is_thinking, is_queueing, image_tool_started, has_candidates, is_completed, is_final_chunk, cid, rid
                         for part in parts:
                             # Check for fatal error codes
                             error_code = get_nested_value(part, [5, 2, 0, 1, 0])
@@ -964,34 +976,43 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                                 await self.close()
                                 match error_code:
                                     case ErrorCode.USAGE_LIMIT_EXCEEDED:
-                                        raise UsageLimitExceeded(
+                                        err = UsageLimitExceeded(
                                             f"Usage limit exceeded for model '{model.model_name}'. Please wait a few minutes, "
                                             "switch to a different model (e.g., Gemini Flash), or check your account limits on gemini.google.com."
                                         )
                                     case ErrorCode.MODEL_INCONSISTENT:
-                                        raise ModelInvalid(
+                                        err = ModelInvalid(
                                             "The specified model is inconsistent with the conversation history. "
                                             "Please ensure you are using the same 'model' parameter throughout the entire ChatSession."
                                         )
                                     case ErrorCode.MODEL_HEADER_INVALID:
-                                        raise ModelInvalid(
+                                        err = ModelInvalid(
                                             f"The model '{model.model_name}' is currently unavailable or the request structure is outdated. "
                                             "Please update 'gemini_webapi' to the latest version or report this on GitHub if the problem persists."
                                         )
                                     case ErrorCode.IP_TEMPORARILY_BLOCKED:
-                                        raise TemporarilyBlocked(
+                                        err = TemporarilyBlocked(
                                             "Your IP address has been temporarily flagged or blocked by Google. "
                                             "Please try using a proxy, a different network, or wait for a while before retrying."
                                         )
                                     case ErrorCode.TEMPORARY_ERROR_1013:
-                                        raise APIError(
+                                        err = APIError(
                                             "Gemini encountered a temporary error (1013). Retrying..."
                                         )
+                                    case ErrorCode.RATE_LIMITED_1155:
+                                        err = APIError(
+                                            "Gemini rejected the request or rate-limited this session (1155)."
+                                        )
                                     case _:
-                                        raise APIError(
+                                        err = APIError(
                                             f"Failed to generate contents (stream). Unknown API error code: {error_code}. "
                                             "This might be a temporary Google service issue."
                                         )
+                                if type(error_code) is int:
+                                    err.api_error_code = error_code
+                                if image_tool_started:
+                                    err.image_tool_started = True
+                                raise err
 
                             # Check for queueing status
                             status = get_nested_value(part, [5])
@@ -1019,10 +1040,18 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                                         if isinstance(chat, ChatSession):
                                             chat.metadata = m_data
 
-                                    # Check for busy analyzing data
+                                    # Check for busy analyzing data or dict-extension image tool frames
                                     tool_name = get_nested_value(part_json, [6, 1, 0])
+                                    if (
+                                        tool_name is None
+                                        and isinstance(part_json, list)
+                                        and len(part_json) > 2
+                                        and isinstance(part_json[2], dict)
+                                    ):
+                                        tool_name = get_nested_value(part_json[2].get("7"), [1, 0])
                                     if tool_name == "data_analysis_tool":
                                         is_thinking = True
+                                        image_tool_started = True
                                         is_queueing = False
                                         if not has_candidates:
                                             logger.debug(
@@ -1810,6 +1839,7 @@ class ChatSession:
         temporary: bool = False,
         deep_research: bool = False,
         pro_image: bool = False,
+        aspect_ratio: str | None = None,
         **kwargs,
     ) -> ModelOutput:
         """
@@ -1859,6 +1889,7 @@ class ChatSession:
             temporary=temporary,
             deep_research=deep_research,
             pro_image=pro_image,
+            aspect_ratio=aspect_ratio,
             **kwargs,
         )
 
@@ -1869,6 +1900,7 @@ class ChatSession:
         temporary: bool = False,
         deep_research: bool = False,
         pro_image: bool = False,
+        aspect_ratio: str | None = None,
         **kwargs,
     ) -> AsyncGenerator[ModelOutput, None]:
         """
@@ -1907,6 +1939,7 @@ class ChatSession:
             temporary=temporary,
             deep_research=deep_research,
             pro_image=pro_image,
+            aspect_ratio=aspect_ratio,
             **kwargs,
         ):
             yield output

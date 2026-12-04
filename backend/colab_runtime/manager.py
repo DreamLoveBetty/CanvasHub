@@ -132,6 +132,7 @@ class ColabRuntimeManager:
         self.vault = ColabAccountVault(self.state_dir, oauth_config_path=oauth_config_path)
 
         self._lock = threading.RLock()
+        self._session_epoch = 0
         self._keepalive: ColabKeepaliveWorker | None = None
         self._keepalive_session_state: Any = None
         self._last_activity = time.monotonic()
@@ -158,21 +159,23 @@ class ColabRuntimeManager:
         return dict(raw) if raw else None
 
     def _load_session_record(self) -> dict[str, Any]:
-        if not self.session_path.is_file():
-            return {}
-        try:
-            data = json.loads(self.session_path.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-        return data if isinstance(data, dict) else {}
+        with self._lock:
+            if not self.session_path.is_file():
+                return {}
+            try:
+                data = json.loads(self.session_path.read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+            return data if isinstance(data, dict) else {}
 
     def _save_session_record(self, record: dict[str, Any]) -> None:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            os.chmod(self.state_dir, 0o700)
-        except OSError:
-            pass
-        _atomic_write_secret(self.session_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+        with self._lock:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(self.state_dir, 0o700)
+            except OSError:
+                pass
+            _atomic_write_secret(self.session_path, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
 
     def touch_activity(self) -> None:
         with self._lock:
@@ -227,10 +230,19 @@ class ColabRuntimeManager:
         if worker is not None:
             worker.stop(timeout=2.0)
 
-    def _start_keepalive(self, email: str, session_state: Any) -> None:
+    def _start_keepalive(self, email: str, session_state: Any, *, expected_epoch: int | None = None) -> None:
+        with self._lock:
+            if expected_epoch is not None and self._session_epoch != expected_epoch:
+                return
+            epoch = self._session_epoch
         self._stop_keepalive()
+        with self._lock:
+            if self._session_epoch != epoch:
+                return
         proxies_fn = self._effective_proxies
         cfg_fn = self.get_config
+        endpoint = str(getattr(session_state, "endpoint", "") or "").strip()
+        worker_holder: list[ColabKeepaliveWorker] = []
 
         def _get_idle_minutes() -> int:
             return _resolve_idle_timeout_minutes(cfg_fn(), 20)
@@ -239,6 +251,9 @@ class ColabRuntimeManager:
             self.vault.update_account_snapshot(payload.get("email") or email, payload)
 
         def _on_idle_timeout() -> None:
+            with self._lock:
+                if self._session_epoch != epoch:
+                    return
             self._append_log("达到闲置超时阈值，正在自动释放 Colab 实例防止消耗额度...")
             try:
                 self.stop_runtime(scope="current", account=email)
@@ -246,16 +261,25 @@ class ColabRuntimeManager:
                 self._append_log(f"自动释放实例异常: {exc}")
 
         def _on_remote_gone() -> None:
+            with self._lock:
+                if self._session_epoch != epoch:
+                    return
+                rec = self._load_session_record()
+                rec_ep = str(rec.get("endpoint") or "").strip()
+                if endpoint and rec_ep and rec_ep != endpoint:
+                    return
+                if not rec.get("sleeping"):
+                    rec.update({
+                        "sleeping": True,
+                        "url": "",
+                        "password": "",
+                        "updated_at": round(time.time(), 3),
+                    })
+                    self._save_session_record(rec)
+                if worker_holder and self._keepalive is worker_holder[0]:
+                    self._keepalive = None
+                    self._keepalive_session_state = None
             self._append_log("检测到云端 Colab 实例已被回收，已切换为休眠状态")
-            rec = self._load_session_record()
-            if not rec.get("sleeping"):
-                rec.update({
-                    "sleeping": True,
-                    "url": "",
-                    "password": "",
-                    "updated_at": round(time.time(), 3),
-                })
-                self._save_session_record(rec)
             self.vault.update_account_snapshot(email, {"active_assignments": 0, "burn_rate_hourly": 0.0, "accelerators": []})
 
         worker = ColabKeepaliveWorker(
@@ -270,7 +294,10 @@ class ColabRuntimeManager:
             on_idle_timeout=_on_idle_timeout,
             on_remote_gone=_on_remote_gone,
         )
+        worker_holder.append(worker)
         with self._lock:
+            if self._session_epoch != epoch:
+                return
             self._keepalive = worker
             self._keepalive_session_state = session_state
             self._last_activity = time.monotonic()
@@ -304,11 +331,16 @@ class ColabRuntimeManager:
         return {"ok": True, "active_email": canonical, "accounts": self.vault.list_accounts()}
 
     def delete_account(self, email: str) -> dict[str, Any]:
-        rec = self._load_session_record()
-        if not rec.get("sleeping") and str(rec.get("account") or "").strip().lower() == str(email or "").strip().lower():
+        should_stop = False
+        with self._lock:
+            rec = self._load_session_record()
+            if not rec.get("sleeping") and str(rec.get("account") or "").strip().lower() == str(email or "").strip().lower():
+                self._session_epoch += 1
+                should_stop = True
+                rec.update({"sleeping": True, "url": "", "password": "", "updated_at": round(time.time(), 3)})
+                self._save_session_record(rec)
+        if should_stop:
             self._stop_keepalive()
-            rec.update({"sleeping": True, "url": "", "password": "", "updated_at": round(time.time(), 3)})
-            self._save_session_record(rec)
         active = self.vault.remove_account(email)
         return {"ok": True, "active_email": active, "accounts": self.vault.list_accounts()}
 
@@ -610,6 +642,8 @@ class ColabRuntimeManager:
         with self._lock:
             if self._wake_state.get("waking"):
                 return {"ok": True, "already_running": True, "wake": dict(self._wake_state)}
+            self._session_epoch += 1
+            wake_epoch = self._session_epoch
             cancel_event = threading.Event()
             wake_id = uuid.uuid4().hex[:12]
             self._wake_cancel = cancel_event
@@ -710,25 +744,33 @@ class ColabRuntimeManager:
                 )
                 if cancel_event.is_set():
                     raise RuntimeError("已取消唤醒")
-                self._save_session_record({
-                    "account": canonical,
-                    "gpu": session_state.accelerator,
-                    "endpoint": session_state.endpoint,
-                    "url": tunnel_url,
-                    "password": management_password,
-                    "sleeping": False,
-                    "idle_timeout_minutes": eff_idle,
-                    "kernel_id": getattr(session_state, "kernel_id", None) or "",
-                    "session_id": getattr(session_state, "session_id", None) or "",
-                    "updated_at": round(time.time(), 3),
-                })
-                session_saved = True
-                self._start_keepalive(canonical, session_state)
+                with self._lock:
+                    if (
+                        cancel_event.is_set()
+                        or self._wake_cancel is not cancel_event
+                        or self._session_epoch != wake_epoch
+                    ):
+                        raise RuntimeError("已取消唤醒")
+                    self._save_session_record({
+                        "account": canonical,
+                        "gpu": session_state.accelerator,
+                        "endpoint": session_state.endpoint,
+                        "url": tunnel_url,
+                        "password": management_password,
+                        "sleeping": False,
+                        "idle_timeout_minutes": eff_idle,
+                        "kernel_id": getattr(session_state, "kernel_id", None) or "",
+                        "session_id": getattr(session_state, "session_id", None) or "",
+                        "updated_at": round(time.time(), 3),
+                    })
+                    session_saved = True
+                self._start_keepalive(canonical, session_state, expected_epoch=wake_epoch)
                 self._append_log(f"Colab {session_state.accelerator} 与推理隧道已就绪，画布可直接生成！")
                 with self._lock:
-                    self._wake_state["phase"] = "ready"
-                    self._wake_state["waking"] = False
-                    self._wake_state["finished_at"] = round(time.time(), 3)
+                    if self._session_epoch == wake_epoch and self._wake_cancel is cancel_event:
+                        self._wake_state["phase"] = "ready"
+                        self._wake_state["waking"] = False
+                        self._wake_state["finished_at"] = round(time.time(), 3)
             except Exception as exc:
                 if (
                     not session_saved
@@ -772,10 +814,11 @@ class ColabRuntimeManager:
                 msg = str(exc)[:400] or "唤醒 Colab 失败"
                 self._append_log(f"唤醒失败: {msg}")
                 with self._lock:
-                    self._wake_state["waking"] = False
-                    self._wake_state["phase"] = "canceled" if cancel_event.is_set() else "failed"
-                    self._wake_state["error"] = msg
-                    self._wake_state["finished_at"] = round(time.time(), 3)
+                    if self._wake_cancel is cancel_event:
+                        self._wake_state["waking"] = False
+                        self._wake_state["phase"] = "canceled" if cancel_event.is_set() else "failed"
+                        self._wake_state["error"] = msg
+                        self._wake_state["finished_at"] = round(time.time(), 3)
 
         t = threading.Thread(target=_run_wake, name=f"colab-wake-{wake_id}", daemon=True)
         with self._lock:
@@ -798,7 +841,11 @@ class ColabRuntimeManager:
         sdk = require_sdk()
         proxies = self._effective_proxies()
         cfg = self.get_config() or {}
-        rec = self._load_session_record()
+        with self._lock:
+            if self._wake_state.get("waking"):
+                raise RuntimeError("正在唤醒 Colab 实例，请稍后再试或先取消唤醒")
+            base_epoch = self._session_epoch
+            rec = self._load_session_record()
         target_account = str(account or rec.get("account") or self.vault.get_active_email()).strip()
         if not target_account:
             raise ValueError("未找到可用的 Google 账号")
@@ -809,17 +856,23 @@ class ColabRuntimeManager:
         fallback_idle = _resolve_idle_timeout_minutes(rec, 20)
         eff_idle = _resolve_idle_timeout_minutes(cfg, fallback_idle)
         if not assignments:
+            with self._lock:
+                if self._session_epoch != base_epoch or self._wake_state.get("waking"):
+                    raise RuntimeError("Colab 会话状态已变更，已取消本次恢复写入")
             self._stop_keepalive()
-            self._save_session_record({
-                "account": canonical,
-                "gpu": "",
-                "endpoint": "",
-                "url": "",
-                "password": "",
-                "sleeping": True,
-                "idle_timeout_minutes": eff_idle,
-                "updated_at": round(time.time(), 3),
-            })
+            with self._lock:
+                if self._session_epoch != base_epoch or self._wake_state.get("waking"):
+                    raise RuntimeError("Colab 会话状态已变更，已取消本次恢复写入")
+                self._save_session_record({
+                    "account": canonical,
+                    "gpu": "",
+                    "endpoint": "",
+                    "url": "",
+                    "password": "",
+                    "sleeping": True,
+                    "idle_timeout_minutes": eff_idle,
+                    "updated_at": round(time.time(), 3),
+                })
             self.vault.update_account_snapshot(canonical, {"active_assignments": 0, "burn_rate_hourly": 0.0, "accelerators": []})
             return {"ok": True, "released": True, "message": "云端当前无运行中实例，已同步为休眠状态"}
 
@@ -845,19 +898,22 @@ class ColabRuntimeManager:
             proxies=proxies,
             on_log=self._append_log,
         )
-        self._save_session_record({
-            "account": canonical,
-            "gpu": session_state.accelerator,
-            "endpoint": session_state.endpoint,
-            "url": tunnel_url,
-            "password": active_password,
-            "sleeping": False,
-            "idle_timeout_minutes": eff_idle,
-            "kernel_id": getattr(session_state, "kernel_id", None) or "",
-            "session_id": getattr(session_state, "session_id", None) or "",
-            "updated_at": round(time.time(), 3),
-        })
-        self._start_keepalive(canonical, session_state)
+        with self._lock:
+            if self._session_epoch != base_epoch or self._wake_state.get("waking"):
+                raise RuntimeError("Colab 会话状态已变更，已取消本次恢复写入")
+            self._save_session_record({
+                "account": canonical,
+                "gpu": session_state.accelerator,
+                "endpoint": session_state.endpoint,
+                "url": tunnel_url,
+                "password": active_password,
+                "sleeping": False,
+                "idle_timeout_minutes": eff_idle,
+                "kernel_id": getattr(session_state, "kernel_id", None) or "",
+                "session_id": getattr(session_state, "session_id", None) or "",
+                "updated_at": round(time.time(), 3),
+            })
+        self._start_keepalive(canonical, session_state, expected_epoch=base_epoch)
         return {
             "ok": True,
             "released": False,
@@ -869,10 +925,21 @@ class ColabRuntimeManager:
 
     def stop_runtime(self, *, scope: str = "current", account: str = "") -> dict[str, Any]:
         require_sdk()
-        self.cancel_wake()
+        with self._lock:
+            self._session_epoch += 1
+            stop_epoch = self._session_epoch
+            ev = self._wake_cancel
+            if ev is not None:
+                ev.set()
+            if self._wake_state.get("waking"):
+                self._wake_state["phase"] = "canceling"
+                self._wake_state["message"] = "正在取消 Colab 唤醒..."
+            wake_thread = self._wake_thread
+            rec = self._load_session_record()
         self._stop_keepalive()
+        if wake_thread is not None and wake_thread is not threading.current_thread() and wake_thread.is_alive():
+            wake_thread.join(timeout=5.0)
         proxies = self._effective_proxies()
-        rec = self._load_session_record()
 
         if scope == "all":
             target_emails = [item["email"] for item in self.vault.list_accounts()]
@@ -913,16 +980,18 @@ class ColabRuntimeManager:
             except Exception as exc:
                 self._append_log(f"释放账号 {em} 实例时遇到异常: {exc}")
 
-        self._save_session_record({
-            "account": str(rec.get("account") or self.vault.get_active_email() or "").strip(),
-            "gpu": "",
-            "endpoint": "",
-            "url": "",
-            "password": "",
-            "sleeping": True,
-            "idle_timeout_minutes": rec.get("idle_timeout_minutes", 20),
-            "updated_at": round(time.time(), 3),
-        })
+        with self._lock:
+            if self._session_epoch == stop_epoch:
+                self._save_session_record({
+                    "account": str(rec.get("account") or self.vault.get_active_email() or "").strip(),
+                    "gpu": "",
+                    "endpoint": "",
+                    "url": "",
+                    "password": "",
+                    "sleeping": True,
+                    "idle_timeout_minutes": rec.get("idle_timeout_minutes", 20),
+                    "updated_at": round(time.time(), 3),
+                })
         self._append_log(f"已释放云端实例（共停止 {total_stopped} 台），当前计费速率 {total_rate:.2f} CU/h")
         return {
             "ok": True,
@@ -937,9 +1006,11 @@ class ColabRuntimeManager:
         """Probe previously active Colab session on startup without blocking HTTP listen."""
         if not sdk_availability()["available"]:
             return
-        rec = self._load_session_record()
-        if not rec or rec.get("sleeping") is True:
-            return
+        with self._lock:
+            base_epoch = self._session_epoch
+            rec = self._load_session_record()
+            if not rec or rec.get("sleeping") is True or self._wake_state.get("waking"):
+                return
         account = str(rec.get("account") or "").strip()
         endpoint = str(rec.get("endpoint") or "").strip()
         if not account or not endpoint:
@@ -966,11 +1037,17 @@ class ColabRuntimeManager:
                             },
                         )(),
                     )
-                    self._start_keepalive(canonical, sess)
+                    with self._lock:
+                        if self._session_epoch != base_epoch or self._wake_state.get("waking"):
+                            return
+                    self._start_keepalive(canonical, sess, expected_epoch=base_epoch)
                     return
-                rec_sleep = dict(rec)
-                rec_sleep.update({"sleeping": True, "url": "", "password": "", "updated_at": round(time.time(), 3)})
-                self._save_session_record(rec_sleep)
+                with self._lock:
+                    if self._session_epoch != base_epoch or self._wake_state.get("waking"):
+                        return
+                    rec_sleep = dict(rec)
+                    rec_sleep.update({"sleeping": True, "url": "", "password": "", "updated_at": round(time.time(), 3)})
+                    self._save_session_record(rec_sleep)
             except Exception:
                 pass
 
@@ -978,8 +1055,18 @@ class ColabRuntimeManager:
 
     def shutdown(self) -> None:
         """Stop local keepalive WS cleanly on server exit (never kills running cloud VMs)."""
-        self.cancel_wake()
+        with self._lock:
+            self._session_epoch += 1
+            ev = self._wake_cancel
+            if ev is not None:
+                ev.set()
+            if self._wake_state.get("waking"):
+                self._wake_state["phase"] = "canceling"
+                self._wake_state["message"] = "正在取消 Colab 唤醒..."
+            wake_thread = self._wake_thread
         self._stop_keepalive()
+        if wake_thread is not None and wake_thread is not threading.current_thread() and wake_thread.is_alive():
+            wake_thread.join(timeout=5.0)
 
     def _compute_idle_remaining(self, rec: dict[str, Any], cfg: dict[str, Any], active: bool) -> int | None:
         if not active:

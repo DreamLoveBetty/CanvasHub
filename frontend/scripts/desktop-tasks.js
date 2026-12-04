@@ -25,6 +25,7 @@
   }
   function createRegistry({ reportStatus }) {
     const domains = new Map(), cancellations = new Map();
+    let showingStatus = false;
     function get(domain) { const adapter = domains.get(domain); if (!adapter) throw Error('未注册任务领域：' + domain); return adapter; }
     const registry = {
       register(domain, adapter) {
@@ -40,10 +41,19 @@
       report(domain, feedback) {
         get(domain);
         const task = feedback.task || {};
-        reportStatus({...feedback, task: {...task, task_domain: domain,
+        const explicitFocus = Boolean(feedback.explicitFocus || task.explicit_focus || showingStatus);
+        reportStatus({...feedback, explicitFocus, task: {...task, task_domain: domain,
+          ...(explicitFocus ? { explicit_focus: true } : {}),
           progress_text: task.progress_text || task.message || task.stage || feedback.message || ''}});
       },
-      showStatus(nodeId) { domains.forEach(adapter => adapter.showStatus?.(nodeId)); },
+      showStatus(nodeId) {
+        showingStatus = true;
+        try {
+          domains.forEach(adapter => adapter.showStatus?.(nodeId));
+        } finally {
+          showingStatus = false;
+        }
+      },
       listCancelable() {
         const seen = new Set(), entries = [];
         domains.forEach((adapter, domain) => {

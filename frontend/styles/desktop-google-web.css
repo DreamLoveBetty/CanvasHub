@@ -3,3 +3,6 @@
 .desk-app .desk-google-web-account { border-top: 1px solid var(--desk-line); }
 .desk-app .desk-google-web .desk-google-web-error { color: var(--desk-red, #b42348); }
 .desk-app .desk-google-web-capability { color: var(--desk-ink); border: 1px solid var(--desk-line); border-radius: 7px; background: var(--desk-control-bg, transparent); font-size: var(--desk-font-size-caption); }
+.desk-app .desk-google-web-guide { color: var(--desk-ink); background: var(--desk-control-bg, rgba(128, 128, 128, 0.08)); border: 1px solid var(--desk-line); }
+.desk-app .desk-google-web-guide strong { color: var(--desk-red, #b42348); font-size: var(--desk-font-size-label); }
+.desk-app .desk-google-web-guide__link { color: var(--desk-blue, var(--desk-color-accent)); }

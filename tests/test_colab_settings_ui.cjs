@@ -1122,3 +1122,48 @@ test('DesktopColabSettings opens log box and streams model download speed at 150
   assert.equal(scheduled.at(-1)?.ms, 1500);
   controller.stopPolling();
 });
+
+test('Colab settings card keeps concise single-line labels, brief hint, and explanatory tooltips', async () => {
+  const { sandbox } = createTimerSandbox();
+  vm.runInNewContext(readScript('desktop-colab-settings.js'), sandbox);
+  const controller = sandbox.window.DesktopColabSettings.create({
+    api: { async status() { return { ok: true, sdk: { available: true }, state: 'sleeping', accounts: [], runtime: {}, wake: {} }; } },
+    renderCard: (t, s) => `<section><h3>${t}</h3>${s.join('')}</section>`,
+    escapeHtml: s => String(s ?? ''),
+    onRender: () => {},
+  });
+  await controller.refresh(false);
+  const cardHtml = controller.render('<div data-colab-pref></div>', '<div data-manual></div>', {});
+  const hintMatch = cardHtml.match(/<p class="desk-settings-form__hint">([\s\S]*?)<\/p>/);
+  assert.ok(hintMatch, 'Colab settings card must render top hint');
+  const hintText = hintMatch[1].replace(/<[^>]+>/g, '').trim();
+  assert.doesNotMatch(hintText, /EasyColab\s*桌面端/);
+  assert.ok(hintText.length > 0 && hintText.length <= 32, `expected concise hint <= 32 chars, got ${hintText.length}: ${hintText}`);
+  controller.stopPolling();
+
+  const settingsSrc = readScript('desktop-settings.js');
+  const renderInputMatch = settingsSrc.match(/function renderInput\([\s\S]+?\n  \}\n/);
+  const renderCheckboxMatch = settingsSrc.match(/function renderCheckbox\([\s\S]+?\n  \}\n/);
+  assert.ok(renderInputMatch && renderCheckboxMatch, 'renderInput and renderCheckbox helpers must exist');
+  const helperCtx = vm.createContext({
+    escapeHtml: s => String(s ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])),
+  });
+  vm.runInContext(`${renderInputMatch[0]}\n${renderCheckboxMatch[0]}\nthis.renderInput = renderInput;\nthis.renderCheckbox = renderCheckbox;`, helperCtx);
+  assert.match(helperCtx.renderInput('闲置释放 (分)', 'colab.idle_timeout_minutes', 20, { type: 'number', title: '闲置提示' }), /<label title="闲置提示">/);
+  assert.match(helperCtx.renderInput('默认', 'x', ''), /<label>\s*<span>默认<\/span>/);
+  assert.match(helperCtx.renderCheckbox('多账号抢卡', 'colab.race_accounts', false, { title: '竞速提示' }), /<label title="竞速提示">/);
+
+  const colabBlock = settingsSrc.match(/const colabPrefHtml = `[\s\S]*?const easycolabReady =/);
+  assert.ok(colabBlock, 'third-party-colab block must exist');
+  for (const [label, field] of [
+    ['闲置释放 (分)', 'colab.idle_timeout_minutes'],
+    ['自动循环抢卡', 'colab.persistent_wake'],
+    ['多账号抢卡', 'colab.race_accounts'],
+    ['云端服务目录', 'colab.server_bundle_dir'],
+  ]) {
+    assert.ok(label.length <= 8, `label ${label} must fit cleanly on one line`);
+    assert.ok(colabBlock[0].includes(`'${label}', '${field}'`), `missing concise label ${label} for ${field}`);
+    assert.match(colabBlock[0], new RegExp(`${field.replace('.', '\\.')}[\\s\\S]{0,160}title:\\s*'[^']+'`));
+  }
+  assert.doesNotMatch(colabBlock[0], /render(?:Input|Checkbox)\('(?:闲置自动释放|算力紧张时自动循环抢卡|多账号并发竞速抢卡|自定义云端服务端目录)/);
+});

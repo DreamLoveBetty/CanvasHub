@@ -4,17 +4,25 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import mimetypes
 import os
 import re
 import sys
+import tempfile
+import threading
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 
 try:
     import requests
@@ -80,8 +88,9 @@ DEFAULT_REASONING_EFFORT = (
 )
 
 
-def _codex_api_base() -> str:
-    return os.environ.get("CODEX_API_BASE", CODEX_API_BASE).rstrip("/")
+def _codex_api_base(env: Mapping[str, str] | None = None) -> str:
+    source = os.environ if env is None else env
+    return str(source.get("CODEX_API_BASE") or CODEX_API_BASE).rstrip("/")
 
 
 class CodexAPIError(RuntimeError):
@@ -199,8 +208,8 @@ def _auth_candidate_paths(existing_only: bool = True, env: Mapping[str, str] | N
     return unique
 
 
-def _auth_candidates() -> list[Path]:
-    return _auth_candidate_paths(existing_only=True)
+def _auth_candidates(env: Mapping[str, str] | None = None) -> list[Path]:
+    return _auth_candidate_paths(existing_only=True, env=env)
 
 
 def _extract_tokens(raw: dict[str, Any]) -> tuple[str, str, str, str, str]:
@@ -213,9 +222,9 @@ def _extract_tokens(raw: dict[str, Any]) -> tuple[str, str, str, str, str]:
     return access_token, refresh_token, id_token, account_id, expired
 
 
-def load_auth() -> AuthBundle:
+def load_auth(env: Mapping[str, str] | None = None) -> AuthBundle:
     errors: list[str] = []
-    for path in _auth_candidates():
+    for path in _auth_candidates(env=env):
         try:
             raw = _read_json(path)
             last_refresh_error = str(raw.get("last_refresh_error") or "")
@@ -344,11 +353,62 @@ def _requires_relogin_error(value: Any) -> bool:
     return bool(text and any(marker in text for marker in RELOGIN_REQUIRED_ERROR_MARKERS))
 
 
+_AUTH_FILE_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _locked_auth_file(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _AUTH_FILE_LOCK:
+        if fcntl is None:
+            yield
+            return
+        lock_path = path.parent / f".{path.name}.lock"
+        with lock_path.open("a+b") as lock_handle:
+            fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                try:
+                    fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+
+
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        try:
+            os.chmod(tmp_name, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_name, path)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
 def _write_auth_error(path: Path, raw: dict[str, Any], message: str) -> None:
     try:
         raw["last_refresh_error"] = str(message or "")[:1200]
         raw["last_refresh_error_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        path.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with _locked_auth_file(path):
+            _atomic_write_json(path, raw)
     except Exception:
         pass
 
@@ -365,52 +425,58 @@ def _write_auth(path: Path, raw: dict[str, Any], token_data: dict[str, Any]) -> 
         raw["last_refresh"] = target["last_refresh"]
     raw["last_refresh_error"] = ""
     raw.pop("last_refresh_error_at", None)
-    path.write_text(json.dumps(raw, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    with _locked_auth_file(path):
+        _atomic_write_json(path, raw)
 
 
-def refresh_auth(auth: AuthBundle, session: requests.Session | None = None) -> AuthBundle:
-    sess = session or requests.Session()
-    data = {
-        "client_id": CLIENT_ID,
-        "grant_type": "refresh_token",
-        "refresh_token": auth.refresh_token,
-        "scope": "openid profile email",
-    }
-    resp = sess.post(
-        TOKEN_URL,
-        data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-        timeout=60,
-    )
-    if resp.status_code != 200:
-        message = f"Token refresh failed with status {resp.status_code}: {resp.text[:1000]}"
-        _write_auth_error(auth.path, auth.raw, message)
-        raise CodexAPIError(message, resp.status_code)
-    payload = resp.json()
-    expires_in = int(payload.get("expires_in") or 0)
-    expired = datetime.now(timezone.utc).timestamp() + max(expires_in, 0)
-    id_token = str(payload.get("id_token") or auth.id_token)
-    claims = _jwt_claims(id_token)
-    auth_info = claims.get("https://api.openai.com/auth")
-    if not isinstance(auth_info, dict):
-        auth_info = {}
-    token_data = {
-        "access_token": str(payload.get("access_token") or ""),
-        "refresh_token": str(payload.get("refresh_token") or auth.refresh_token),
-        "id_token": id_token,
-        "account_id": str(auth_info.get("chatgpt_account_id") or claims.get("account_id") or auth.account_id or ""),
-        "expired": datetime.fromtimestamp(expired, timezone.utc).isoformat().replace("+00:00", "Z"),
-    }
-    if not token_data["access_token"]:
-        raise CodexAPIError("Token refresh response did not include access_token")
-    _write_auth(auth.path, auth.raw, token_data)
-    return load_auth()
+def refresh_auth(
+    auth: AuthBundle,
+    session: requests.Session | None = None,
+    env: Mapping[str, str] | None = None,
+) -> AuthBundle:
+    with contextlib.ExitStack() as stack:
+        sess = session if session is not None else stack.enter_context(requests.Session())
+        data = {
+            "client_id": CLIENT_ID,
+            "grant_type": "refresh_token",
+            "refresh_token": auth.refresh_token,
+            "scope": "openid profile email",
+        }
+        resp = sess.post(
+            TOKEN_URL,
+            data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+            timeout=60,
+        )
+        if resp.status_code != 200:
+            message = f"Token refresh failed with status {resp.status_code}: {resp.text[:1000]}"
+            _write_auth_error(auth.path, auth.raw, message)
+            raise CodexAPIError(message, resp.status_code)
+        payload = resp.json()
+        expires_in = int(payload.get("expires_in") or 0)
+        expired = datetime.now(timezone.utc).timestamp() + max(expires_in, 0)
+        id_token = str(payload.get("id_token") or auth.id_token)
+        claims = _jwt_claims(id_token)
+        auth_info = claims.get("https://api.openai.com/auth")
+        if not isinstance(auth_info, dict):
+            auth_info = {}
+        token_data = {
+            "access_token": str(payload.get("access_token") or ""),
+            "refresh_token": str(payload.get("refresh_token") or auth.refresh_token),
+            "id_token": id_token,
+            "account_id": str(auth_info.get("chatgpt_account_id") or claims.get("account_id") or auth.account_id or ""),
+            "expired": datetime.fromtimestamp(expired, timezone.utc).isoformat().replace("+00:00", "Z"),
+        }
+        if not token_data["access_token"]:
+            raise CodexAPIError("Token refresh response did not include access_token")
+        _write_auth(auth.path, auth.raw, token_data)
+    return load_auth(env=env)
 
 
-def get_auth(session: requests.Session | None = None) -> AuthBundle:
-    auth = load_auth()
+def get_auth(session: requests.Session | None = None, env: Mapping[str, str] | None = None) -> AuthBundle:
+    auth = load_auth(env=env)
     if _is_expiring(auth):
-        auth = refresh_auth(auth, session=session)
+        auth = refresh_auth(auth, session=session, env=env)
     return auth
 
 
@@ -583,12 +649,17 @@ def _stream_transport_error(exc: requests.exceptions.RequestException, last_even
     return CodexAPIError(message, 502)
 
 
-def post_codex_images(endpoint: str, payload: dict[str, Any], timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
+def post_codex_images(
+    endpoint: str,
+    payload: dict[str, Any],
+    timeout: int = DEFAULT_TIMEOUT,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     endpoint_key = str(endpoint or "").strip().strip("/")
     if endpoint_key not in {"generations", "edits"}:
         raise ValueError(f"Unsupported Codex images endpoint: {endpoint}")
-    auth = get_auth()
-    url = f"{_codex_api_base()}/images/{endpoint_key}"
+    auth = get_auth(env=env)
+    url = f"{_codex_api_base(env=env)}/images/{endpoint_key}"
     print(f"🧾 Codex images/{endpoint_key} request body:")
     print(json.dumps(_redact_image_request_for_log(payload), ensure_ascii=False, indent=2))
     resp = requests.post(url, headers=codex_headers(auth, stream=False), json=payload, timeout=timeout)
@@ -608,59 +679,63 @@ def post_codex_images(endpoint: str, payload: dict[str, Any], timeout: int = DEF
     return data
 
 
-def post_responses_stream(payload: dict[str, Any], timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
-    auth = get_auth()
-    url = f"{_codex_api_base()}/responses"
+def post_responses_stream(
+    payload: dict[str, Any],
+    timeout: int = DEFAULT_TIMEOUT,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    auth = get_auth(env=env)
+    url = f"{_codex_api_base(env=env)}/responses"
     request_payload = dict(payload)
     request_payload["stream"] = True
     image_request = _is_image_request(payload)
     if image_request:
         print("🧾 Codex image request body:")
         print(json.dumps(_redact_image_request_for_log(request_payload), ensure_ascii=False, indent=2))
-    resp = requests.post(url, headers=codex_headers(auth, stream=True), json=request_payload, stream=True, timeout=timeout)
-    if resp.status_code >= 400:
-        message = f"HTTP {resp.status_code}: {resp.text[:2000]}"
-        if _requires_relogin_error(message):
-            _write_auth_error(auth.path, auth.raw, message)
-        raise CodexAPIError(message, resp.status_code)
-    last_event: dict[str, Any] | None = None
-    output_items: dict[int, dict[str, Any]] = {}
-    output_items_fallback: list[dict[str, Any]] = []
-    event_index = 0
-    try:
-        for event in iter_sse_events(resp):
-            event_index += 1
-            last_event = event
-            event_type = str(event.get("type") or "")
-            _log_sse_event(event, event_index, verbose=image_request)
-            if event_type == "response.output_item.done" and isinstance(event.get("item"), dict):
-                _log_revised_prompt_from_item(event["item"])
-                output_index = event.get("output_index")
-                if isinstance(output_index, int):
-                    output_items[output_index] = event["item"]
-                else:
-                    output_items_fallback.append(event["item"])
-                continue
-            if event_type == "response.completed":
-                response = event.get("response")
-                if isinstance(response, dict) and not response.get("output"):
-                    ordered = [output_items[i] for i in sorted(output_items)]
-                    ordered.extend(output_items_fallback)
-                    if ordered:
-                        response["output"] = ordered
-                return event
-            if event_type in {"response.failed", "response.incomplete"}:
-                for item in [output_items[i] for i in sorted(output_items)] + output_items_fallback:
-                    _log_revised_prompt_from_item(item)
-                if image_request:
-                    print("🧪 SSE failure event:")
-                    print(json.dumps(_redact_image_request_for_log(event), ensure_ascii=False, indent=2))
-                raise CodexAPIError(f"upstream {event_type}: {_event_message(event)}", 502)
-    except requests.exceptions.RequestException as exc:
-        raise _stream_transport_error(exc, last_event, event_index) from exc
-    if last_event:
-        raise CodexAPIError(f"stream disconnected before completion; last_event={last_event.get('type')}", 502)
-    raise CodexAPIError("stream disconnected before completion", 502)
+    with requests.post(url, headers=codex_headers(auth, stream=True), json=request_payload, stream=True, timeout=timeout) as resp:
+        if resp.status_code >= 400:
+            message = f"HTTP {resp.status_code}: {resp.text[:2000]}"
+            if _requires_relogin_error(message):
+                _write_auth_error(auth.path, auth.raw, message)
+            raise CodexAPIError(message, resp.status_code)
+        last_event: dict[str, Any] | None = None
+        output_items: dict[int, dict[str, Any]] = {}
+        output_items_fallback: list[dict[str, Any]] = []
+        event_index = 0
+        try:
+            for event in iter_sse_events(resp):
+                event_index += 1
+                last_event = event
+                event_type = str(event.get("type") or "")
+                _log_sse_event(event, event_index, verbose=image_request)
+                if event_type == "response.output_item.done" and isinstance(event.get("item"), dict):
+                    _log_revised_prompt_from_item(event["item"])
+                    output_index = event.get("output_index")
+                    if isinstance(output_index, int):
+                        output_items[output_index] = event["item"]
+                    else:
+                        output_items_fallback.append(event["item"])
+                    continue
+                if event_type == "response.completed":
+                    response = event.get("response")
+                    if isinstance(response, dict) and not response.get("output"):
+                        ordered = [output_items[i] for i in sorted(output_items)]
+                        ordered.extend(output_items_fallback)
+                        if ordered:
+                            response["output"] = ordered
+                    return event
+                if event_type in {"response.failed", "response.incomplete"}:
+                    for item in [output_items[i] for i in sorted(output_items)] + output_items_fallback:
+                        _log_revised_prompt_from_item(item)
+                    if image_request:
+                        print("🧪 SSE failure event:")
+                        print(json.dumps(_redact_image_request_for_log(event), ensure_ascii=False, indent=2))
+                    raise CodexAPIError(f"upstream {event_type}: {_event_message(event)}", 502)
+        except requests.exceptions.RequestException as exc:
+            raise _stream_transport_error(exc, last_event, event_index) from exc
+        if last_event:
+            raise CodexAPIError(f"stream disconnected before completion; last_event={last_event.get('type')}", 502)
+        raise CodexAPIError("stream disconnected before completion", 502)
 
 
 def _response_json_to_event(payload: dict[str, Any]) -> dict[str, Any]:
@@ -677,9 +752,13 @@ def _response_json_to_event(payload: dict[str, Any]) -> dict[str, Any]:
     return {"type": "response.completed", "response": response}
 
 
-def post_responses_nonstream(payload: dict[str, Any], timeout: int = DEFAULT_TIMEOUT) -> dict[str, Any]:
-    auth = get_auth()
-    url = f"{_codex_api_base()}/responses"
+def post_responses_nonstream(
+    payload: dict[str, Any],
+    timeout: int = DEFAULT_TIMEOUT,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    auth = get_auth(env=env)
+    url = f"{_codex_api_base(env=env)}/responses"
     request_payload = dict(payload)
     request_payload["stream"] = False
     image_request = _is_image_request(request_payload)
@@ -718,19 +797,24 @@ def normalize_request_endpoint(value: str | None) -> str:
     return endpoint if endpoint in {"images", "responses"} else "images"
 
 
-def post_responses(payload: dict[str, Any], timeout: int = DEFAULT_TIMEOUT, transport_mode: str | None = "stream_then_nonstream") -> dict[str, Any]:
+def post_responses(
+    payload: dict[str, Any],
+    timeout: int = DEFAULT_TIMEOUT,
+    transport_mode: str | None = "stream_then_nonstream",
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     mode = normalize_transport_mode(transport_mode)
     if mode == "nonstream":
-        return post_responses_nonstream(payload, timeout=timeout)
+        return post_responses_nonstream(payload, timeout=timeout, env=env)
     if mode == "stream":
-        return post_responses_stream(payload, timeout=timeout)
+        return post_responses_stream(payload, timeout=timeout, env=env)
     try:
-        return post_responses_stream(payload, timeout=timeout)
+        return post_responses_stream(payload, timeout=timeout, env=env)
     except CodexAPIError as exc:
         if not _is_stream_transport_disconnect(exc):
             raise
         print(f"⚠️ stream transport failed; retrying nonstream: {exc}")
-        return post_responses_nonstream(payload, timeout=timeout)
+        return post_responses_nonstream(payload, timeout=timeout, env=env)
 
 
 def build_text_request(

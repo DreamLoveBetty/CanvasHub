@@ -69,6 +69,7 @@ SIDECAR_PARAM_KEYS = {
     "seed",
 }
 IMAGE_INFO_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+_IMAGE_INFO_CACHE_LOCK = threading.RLock()
 
 # ---------------------------------------------------------------------------
 # 持久化文件元数据缓存（sidecar 解析结果 + PIL 尺寸），按 (mtime_ns, size) 指纹命中，
@@ -245,12 +246,14 @@ def _file_meta_rows() -> dict[str, tuple[int, int, str]]:
 
 def _file_meta_get(path: Path, fingerprint: tuple[int, int]) -> dict[str, Any] | None:
     key = str(path)
-    row = _file_meta_rows().get(key)
-    if not row or (row[0], row[1]) != fingerprint:
-        return None
-    _FILE_META_SEEN.add(key)
+    with _FILE_META_LOCK:
+        row = _file_meta_rows().get(key)
+        if not row or (row[0], row[1]) != fingerprint:
+            return None
+        _FILE_META_SEEN.add(key)
+        raw_payload = row[2]
     try:
-        payload = json.loads(row[2])
+        payload = json.loads(raw_payload)
         return payload if isinstance(payload, dict) else None
     except Exception:
         return None
@@ -442,7 +445,8 @@ def _image_file_meta(path: Path) -> dict[str, Any]:
         return {}
     cache_key = str(path)
     fingerprint = (int(stat.st_mtime), int(stat.st_size))
-    cached = IMAGE_INFO_CACHE.get(cache_key)
+    with _IMAGE_INFO_CACHE_LOCK:
+        cached = IMAGE_INFO_CACHE.get(cache_key)
     if cached and cached[0] == fingerprint:
         return dict(cached[1])
 
@@ -452,7 +456,8 @@ def _image_file_meta(path: Path) -> dict[str, Any]:
     if isinstance(persisted, dict) and persisted.get("kind") == "image_meta":
         stored = persisted.get("meta")
         if isinstance(stored, dict) and stored:
-            IMAGE_INFO_CACHE[cache_key] = (fingerprint, dict(stored))
+            with _IMAGE_INFO_CACHE_LOCK:
+                IMAGE_INFO_CACHE[cache_key] = (fingerprint, dict(stored))
             return dict(stored)
 
     meta: dict[str, Any] = {
@@ -485,7 +490,8 @@ def _image_file_meta(path: Path) -> dict[str, Any]:
     except Exception:
         pass
 
-    IMAGE_INFO_CACHE[cache_key] = (fingerprint, dict(meta))
+    with _IMAGE_INFO_CACHE_LOCK:
+        IMAGE_INFO_CACHE[cache_key] = (fingerprint, dict(meta))
     # 只有 PIL 成功解析出尺寸才持久化，避免瞬时打开失败被永久缓存成"无尺寸"
     if "width" in meta:
         _file_meta_put(path, ns_fingerprint, {"kind": "image_meta", "meta": meta})

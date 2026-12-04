@@ -15,9 +15,11 @@
       headers: { 'Content-Type': blob.type || 'application/octet-stream' },
       body: blob
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-    return result.upload_token;
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result?.error || `HTTP ${response.status}`);
+    const uploadToken = String(result?.upload_token || '').trim();
+    if (!uploadToken) throw new Error('上传成功但缺少 upload_token');
+    return uploadToken;
   }
 
   async function sourceBlob(value, kind = 'image') {

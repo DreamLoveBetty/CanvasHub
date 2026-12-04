@@ -5,6 +5,8 @@ Preserve existing operation order, payloads and failure semantics.
 """
 from __future__ import annotations
 
+import ipaddress
+
 from .comfy_video import MAX_VIDEOS, fill_video_loaders, video_token_replacements, workflow_video_io
 from .comfy_audio import MAX_AUDIOS
 from .comfy_workflow_switches import (apply_workflow_switches, collect_workflow_switches, has_switches,
@@ -223,19 +225,41 @@ def _save_comfy_workflow_config(
     return next((item for item in _collect_comfy_workflows(include_disabled=True)['items'] if item['id'] == workflow_id), None)
 
 
+def _is_blocked_metadata_host(hostname):
+    host = str(hostname or '').strip().strip('[]').rstrip('.').lower()
+    if not host:
+        return True
+    if host in {'metadata', 'metadata.google.internal', 'metadata.goog', 'instance-data'}:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_link_local
+
+
 def _normalize_comfy_base_url(value, *, urllib):
     base_url = str(value or '').strip().rstrip('/')
     parsed = urllib.parse.urlparse(base_url)
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         raise ValueError('ComfyUI Base URL 必须是完整的 http:// 或 https:// 地址')
+    if _is_blocked_metadata_host(parsed.hostname):
+        raise ValueError('ComfyUI Base URL 不允许指向云元数据或链路本地地址')
     return base_url
 
 
-def _collect_comfy_health(overrides=None, *, _new_comfy_session, _normalize_comfy_base_url, get_comfy_config, time):
+def _collect_comfy_health(overrides=None, *, _new_comfy_session, _normalize_comfy_base_url, get_comfy_config, time, get_server_config=None):
     config = dict(get_comfy_config())
     overrides = overrides if isinstance(overrides, dict) else {}
-    if str(overrides.get('base_url') or '').strip():
-        config['base_url'] = _normalize_comfy_base_url(overrides.get('base_url'))
+    raw_override_url = str(overrides.get('base_url') or '').strip()
+    if raw_override_url:
+        normalized_override = _normalize_comfy_base_url(raw_override_url)
+        configured_url = str(config.get('base_url') or '').strip().rstrip('/')
+        if callable(get_server_config) and bool((get_server_config() or {}).get('public_mode')) and normalized_override != configured_url:
+            raise ValueError('公网模式下不允许临时覆盖 ComfyUI 服务地址')
+        config['base_url'] = normalized_override
     if str(overrides.get('timeout_seconds') or '').strip():
         try:
             config['timeout_seconds'] = max(5, min(1800, int(overrides.get('timeout_seconds'))))
@@ -243,12 +267,34 @@ def _collect_comfy_health(overrides=None, *, _new_comfy_session, _normalize_comf
             raise ValueError('ComfyUI 请求超时必须是 5 到 1800 之间的整数')
     started = time.perf_counter()
     with _new_comfy_session() as session:
-        response = session.get(f"{config['base_url']}/system_stats", timeout=min(config['timeout_seconds'], 10))
-        response.raise_for_status()
-        stats = response.json() if response.content else {}
-        queue_response = session.get(f"{config['base_url']}/queue", timeout=min(config['timeout_seconds'], 10))
-        queue_response.raise_for_status()
-        queue_data = queue_response.json() if queue_response.content else {}
+        response = session.get(
+            f"{config['base_url']}/system_stats",
+            timeout=min(config['timeout_seconds'], 10),
+            allow_redirects=False,
+        )
+        try:
+            if 300 <= int(getattr(response, 'status_code', 0) or 0) < 400:
+                raise RuntimeError(f"ComfyUI 拒绝重定向响应（HTTP {response.status_code}）")
+            response.raise_for_status()
+            stats = response.json() if response.content else {}
+        finally:
+            close_fn = getattr(response, 'close', None)
+            if callable(close_fn):
+                close_fn()
+        queue_response = session.get(
+            f"{config['base_url']}/queue",
+            timeout=min(config['timeout_seconds'], 10),
+            allow_redirects=False,
+        )
+        try:
+            if 300 <= int(getattr(queue_response, 'status_code', 0) or 0) < 400:
+                raise RuntimeError(f"ComfyUI 拒绝重定向响应（HTTP {queue_response.status_code}）")
+            queue_response.raise_for_status()
+            queue_data = queue_response.json() if queue_response.content else {}
+        finally:
+            close_fn = getattr(queue_response, 'close', None)
+            if callable(close_fn):
+                close_fn()
     pending = queue_data.get('queue_pending') if isinstance(queue_data, dict) else []
     running = queue_data.get('queue_running') if isinstance(queue_data, dict) else []
     return {

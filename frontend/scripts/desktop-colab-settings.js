@@ -14,6 +14,10 @@
     let manualOpen = false;
     let manualTouched = false;
     let pollTimer = null;
+    let pollEpoch = 0;
+    let refreshSeq = 0;
+    let catalogSeq = 0;
+    let oauthReqId = 0;
     let prevWaking = false;
     let prevModelWorking = false;
     let modelPollUntil = 0;
@@ -73,18 +77,26 @@
       };
     }
 
-    function stopPolling() {
+    function clearPollTimer() {
       if (pollTimer) {
         clearTimeout(pollTimer);
         pollTimer = null;
       }
     }
 
-    function schedulePolling(fast = false) {
-      stopPolling();
+    function stopPolling() {
+      pollEpoch += 1;
+      clearPollTimer();
+    }
+
+    function schedulePolling(fast = false, expectedEpoch = pollEpoch) {
+      if (expectedEpoch !== pollEpoch) return;
+      clearPollTimer();
+      const scheduledEpoch = pollEpoch;
       pollTimer = setTimeout(() => {
         pollTimer = null;
-        void refresh(false, { silent: true });
+        if (scheduledEpoch !== pollEpoch) return;
+        void refresh(false, { silent: true, expectedEpoch: scheduledEpoch });
       }, fast ? 1500 : 2500);
     }
 
@@ -315,7 +327,7 @@
 
       const cardBody = `
         <div class="desk-settings-form desk-colab-panel" data-colab-panel aria-busy="${busy}">
-          <p class="desk-settings-form__hint">画布直连 Google Colab GPU（无需启动 EasyColab 桌面端），唤醒后自动部署 H3 推理服务并保持加密保活，闲置超时自动释放防止消耗额度。</p>
+          <p class="desk-settings-form__hint">直连 Colab GPU，自动部署推理并按闲置超时释放。</p>
           ${sdkWarning}
           <div class="desk-settings-pool-toolbar">
             <div class="desk-settings-pool-summary">
@@ -375,41 +387,53 @@
       status = { ...cur, wake: { ...prevWake, logs } };
     }
 
-    async function fetchH3Catalog(force = false) {
+    async function fetchH3Catalog(force = false, { commit = true } = {}) {
+      const reqId = ++catalogSeq;
       if (!h3Api?.catalog) {
-        h3Catalog = null;
+        if (commit) h3Catalog = null;
         return null;
       }
       try {
-        h3Catalog = force ? await h3Api.catalog(true) : await h3Api.catalog();
-        syncCatalogLogs(h3Catalog);
+        const nextCat = force ? await h3Api.catalog(true) : await h3Api.catalog();
+        if (reqId !== catalogSeq) return commit ? h3Catalog : nextCat;
+        if (commit) {
+          h3Catalog = nextCat;
+          syncCatalogLogs(h3Catalog);
+        }
+        return nextCat;
       } catch (_error) {
-        h3Catalog = null;
+        if (commit && reqId === catalogSeq) h3Catalog = null;
+        return null;
       }
-      return h3Catalog;
     }
 
-    async function syncH3Catalog(nextStatus, force = false) {
+    async function syncH3Catalog(nextStatus, force = false, { commit = true } = {}) {
       if (!h3Api?.catalog) {
-        h3Catalog = null;
+        if (commit) h3Catalog = null;
         return null;
       }
       if (nextStatus?.runtime?.active || nextStatus?.state === 'connected') {
-        return fetchH3Catalog(force);
+        return fetchH3Catalog(force, { commit });
       }
-      h3Catalog = null;
+      if (commit) h3Catalog = null;
       return null;
     }
 
-    async function refresh(live = false, { silent = false } = {}) {
+    async function refresh(live = false, { silent = false, expectedEpoch = null } = {}) {
       if (!api?.status) return null;
+      if (expectedEpoch !== null && expectedEpoch !== pollEpoch) return null;
+      const seq = ++refreshSeq;
+      const epoch = expectedEpoch !== null ? expectedEpoch : pollEpoch;
       if (!silent) {
         busy = true;
         onRender?.();
       }
       try {
         const next = await api.status(live);
-        await syncH3Catalog(next, Boolean(live));
+        if (seq !== refreshSeq || epoch !== pollEpoch) return null;
+        const nextCatalog = await syncH3Catalog(next, Boolean(live), { commit: false });
+        if (seq !== refreshSeq || epoch !== pollEpoch) return null;
+        h3Catalog = nextCatalog;
         const connected = Boolean(next?.runtime?.active || next?.state === 'connected');
         const nowWaking = Boolean(next?.wake?.waking);
         const nowModelWorking = Boolean(h3Catalog?.connected && (h3Catalog?.gpu?.is_downloading || h3Catalog?.gpu?.is_loading_vram));
@@ -470,9 +494,9 @@
           tone = next?.wake?.error ? 'error' : 'info';
         }
         if (nowWaking || nowModelWorking || modelGraceActive) {
-          schedulePolling(Boolean(nowModelWorking || modelGraceActive));
+          schedulePolling(Boolean(nowModelWorking || modelGraceActive), epoch);
         } else {
-          stopPolling();
+          clearPollTimer();
         }
         if (justFinished) {
           onRuntimeChanged?.(next);
@@ -480,19 +504,21 @@
         }
         return next;
       } catch (error) {
+        if (seq !== refreshSeq || epoch !== pollEpoch) return null;
         if (!silent) {
           tone = 'error';
           message = error?.message || 'Colab 状态读取失败';
         }
-        stopPolling();
+        clearPollTimer();
         return null;
       } finally {
-        if (!silent) busy = false;
-        onRender?.();
+        if (!silent && seq === refreshSeq) busy = false;
+        if (seq === refreshSeq && epoch === pollEpoch) onRender?.();
       }
     }
 
     async function runAction(fn, successMsg = '', { refreshAfter = true, notifyRuntime = false } = {}) {
+      const actionEpoch = pollEpoch;
       busy = true;
       tone = 'working';
       message = '处理中…';
@@ -501,8 +527,8 @@
         const res = await fn();
         tone = 'success';
         message = successMsg || res?.message || '已完成';
-        if (refreshAfter) {
-          await refresh(false, { silent: true });
+        if (refreshAfter && actionEpoch === pollEpoch) {
+          await refresh(false, { silent: true, expectedEpoch: actionEpoch });
         }
         if (notifyRuntime) {
           onRuntimeChanged?.(res);
@@ -561,6 +587,7 @@
         return true;
       }
       if (action === 'oauth-cancel') {
+        oauthReqId += 1;
         oauth = null;
         message = '';
         onRender?.();
@@ -585,6 +612,7 @@
         return true;
       }
       if (action === 'oauth-start') {
+        const reqId = ++oauthReqId;
         void (async () => {
           busy = true;
           tone = 'working';
@@ -592,6 +620,7 @@
           onRender?.();
           try {
             const res = await api.oauthStart();
+            if (reqId !== oauthReqId) return;
             const parsed = new URL(res.authorize_url);
             if (parsed.origin !== 'https://accounts.google.com') {
               throw new Error('Google 授权链接校验失败');
@@ -600,6 +629,7 @@
             tone = 'info';
             message = '请点击下方链接完成 Google 授权后，将授权码粘贴回输入框。';
           } catch (error) {
+            if (reqId !== oauthReqId) return;
             tone = 'error';
             message = error?.message || '生成授权链接失败';
           } finally {
@@ -639,13 +669,14 @@
       }
       if (action === 'wake') {
         const opts = readWakeOptions(panel);
+        const actionEpoch = pollEpoch;
         prevWaking = true;
         logsOpen = true;
         logsFollowBottom = true;
         savedLogsScrollTop = 0;
         void runAction(async () => {
           const res = await api.wake(opts);
-          schedulePolling();
+          if (actionEpoch === pollEpoch) schedulePolling(false, actionEpoch);
           return { ...res, message: `已发起 ${opts.gpu} 实例唤醒与部署` };
         }, '', { refreshAfter: true });
         return true;
@@ -672,6 +703,7 @@
       if (action === 'model-download') {
         const modelId = btn.dataset.colabModelId || '';
         if (!h3Api?.downloadModel || !modelId) return true;
+        const actionEpoch = pollEpoch;
         const label = modelLabelById(modelId);
         const baselineMsg = String(h3Catalog?.gpu?.task_message || '').trim();
         activeModelOp = { type: 'download', modelId, label, baselineMsg };
@@ -707,7 +739,7 @@
             modelNotice = { tone: 'error', text: nextMsg };
             throw new Error(nextMsg);
           }
-          schedulePolling(true);
+          if (actionEpoch === pollEpoch) schedulePolling(true, actionEpoch);
           return res;
         }, '', { refreshAfter: false, notifyRuntime: true });
         return true;
@@ -715,6 +747,7 @@
       if (action === 'model-load') {
         const modelId = btn.dataset.colabModelId || '';
         if (!h3Api?.loadModel || !modelId) return true;
+        const actionEpoch = pollEpoch;
         const label = modelLabelById(modelId);
         const baselineMsg = String(h3Catalog?.gpu?.task_message || '').trim();
         activeModelOp = { type: 'load', modelId, label, baselineMsg };
@@ -749,7 +782,7 @@
             modelNotice = { tone: 'error', text: nextMsg };
             throw new Error(nextMsg);
           }
-          schedulePolling(true);
+          if (actionEpoch === pollEpoch) schedulePolling(true, actionEpoch);
           return res;
         }, '', { refreshAfter: false, notifyRuntime: true });
         return true;

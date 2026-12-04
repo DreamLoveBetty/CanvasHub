@@ -457,8 +457,6 @@ body.desk-app {
     0 7px 18px rgba(var(--desk-blue-midnight-rgb), 0.1),
     inset 0 1px 0 rgba(255, 255, 255, 0.86),
     inset 0 -1px 0 rgba(148, 163, 184, 0.08);
-  --desk-status-tip-arrow-background: rgba(247, 250, 253, 0.62);
-  --desk-status-tip-arrow-shadow: none;
   --desk-status-tip-title-ink: rgba(14, 22, 38, 0.94);
   --desk-status-tip-muted-ink: rgba(91, 107, 122, 0.72);
   --desk-status-tip-body-ink: rgba(23, 31, 45, 0.88);
@@ -476,6 +474,20 @@ body.desk-app {
   --desk-status-tip-busy-ink: #0f766e;
   --desk-status-tip-raw-background: rgba(248, 250, 252, 0.48);
   --desk-status-tip-raw-border: rgba(203, 213, 225, 0.52);
+  --desk-status-tip-divider: rgba(83, 107, 136, 0.14);
+  --desk-status-tip-sidebar-background: rgba(232, 241, 250, 0.36);
+  --desk-status-tip-track-background: rgba(83, 107, 136, 0.1);
+  --desk-status-tip-thumb-background: rgba(255, 255, 255, 0.88);
+  --desk-status-tip-thumb-shadow:
+    0 1px 2px rgba(16, 41, 80, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --desk-status-tip-row-hover-background: rgba(255, 255, 255, 0.5);
+  --desk-status-tip-control-hover-background: rgba(255, 255, 255, 0.82);
+  --desk-status-tip-selected-ring: rgba(20, 84, 160, 0.18);
+  --desk-status-tip-tone-error-surface: var(--desk-status-error-soft-fill);
+  --desk-status-tip-tone-busy-surface: rgba(15, 118, 110, 0.09);
+  --desk-status-tip-tone-success-surface: var(--desk-status-success-soft-fill);
+  --desk-status-tip-tone-warning-surface: var(--desk-status-warning-soft-fill);
 
   /* Canvas and ordinary-node roles. Image groups and specialized workspaces
      keep their component-owned tokens until their Phase 6 migration unit. */
@@ -2412,8 +2424,6 @@ body.desk-app[data-theme="dark"] {
     0 0 32px rgba(255, 106, 34, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.1),
     inset 0 -1px 0 rgba(0, 0, 0, 0.34);
-  --desk-status-tip-arrow-background: linear-gradient(145deg, rgba(33, 38, 46, 0.92), rgba(19, 23, 31, 0.92));
-  --desk-status-tip-arrow-shadow: 3px 3px 12px rgba(0, 0, 0, 0.18);
   --desk-status-tip-title-ink: rgba(237, 242, 243, 0.9);
   --desk-status-tip-muted-ink: rgba(190, 199, 201, 0.68);
   --desk-status-tip-body-ink: rgba(237, 242, 243, 0.9);
@@ -2439,6 +2449,20 @@ body.desk-app[data-theme="dark"] {
     radial-gradient(circle at 18% 0%, rgba(255, 106, 34, 0.1), transparent 42%),
     linear-gradient(180deg, rgba(10, 14, 20, 0.58), rgba(14, 18, 25, 0.42));
   --desk-status-tip-raw-border: rgba(255, 255, 255, 0.1);
+  --desk-status-tip-divider: rgba(255, 255, 255, 0.09);
+  --desk-status-tip-sidebar-background: rgba(10, 14, 20, 0.24);
+  --desk-status-tip-track-background: rgba(255, 255, 255, 0.07);
+  --desk-status-tip-thumb-background: rgba(255, 255, 255, 0.13);
+  --desk-status-tip-thumb-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --desk-status-tip-row-hover-background: rgba(255, 255, 255, 0.06);
+  --desk-status-tip-control-hover-background: rgba(255, 255, 255, 0.14);
+  --desk-status-tip-selected-ring: rgba(255, 255, 255, 0.15);
+  --desk-status-tip-tone-error-surface: var(--desk-status-error-soft-fill);
+  --desk-status-tip-tone-busy-surface: rgba(145, 231, 220, 0.11);
+  --desk-status-tip-tone-success-surface: var(--desk-status-success-soft-fill);
+  --desk-status-tip-tone-warning-surface: var(--desk-status-warning-soft-fill);
 
   --desk-canvas-surface-background-color: #202628;
   --desk-canvas-surface-background-image:

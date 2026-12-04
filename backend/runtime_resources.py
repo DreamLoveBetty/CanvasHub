@@ -32,9 +32,11 @@ def local_accelerator(path, cancelled, progress):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('a+b') as handle:
         waiting = False
+        acquired = False
         while not cancelled.is_set():
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
                 break
             except BlockingIOError:
                 if not waiting:
@@ -45,4 +47,6 @@ def local_accelerator(path, cancelled, progress):
         # descriptor with ``pass_fds``.  If the supervisor is killed abruptly,
         # the kernel then keeps the accelerator locked until that child exits.
         try: yield handle
-        finally: fcntl.flock(handle, fcntl.LOCK_UN)
+        finally:
+            if acquired:
+                fcntl.flock(handle, fcntl.LOCK_UN)

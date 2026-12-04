@@ -46,17 +46,20 @@ class CookieBridgeTest(unittest.TestCase):
 
     @unittest.skipUnless(HAS_WEB, "Requires Web dependencies")
     def test_discovery_session_keeps_original_domains_on_the_cookie_jar(self):
+        import time
         from curl_cffi.requests import Session
         from sidecars.google_web.accounts import apply_cookie_records
         session = Session()
         apply_cookie_records(session, [
-            {'name': '__Secure-1PSID', 'value': 'apex-session', 'domain': '.google.com', 'path': '/'},
+            {'name': '__Secure-1PSID', 'value': 'apex-session', 'domain': '.google.com', 'path': '/', 'expires': time.time() + 3600},
+            {'name': '__Secure-1PSID', 'value': 'stale-expired', 'domain': '.google.com', 'path': '/', 'expires': time.time() - 60},
             {'name': 'COMPASS', 'value': 'gemini-compass', 'domain': 'gemini.google.com', 'path': '/'},
         ])
         by_name = {}
         for cookie in session.cookies.jar:
-            by_name[cookie.name] = (str(cookie.domain), cookie.path or '/')
+            by_name[cookie.name] = (str(cookie.domain), cookie.path or '/', cookie.value)
         self.assertEqual(by_name['__Secure-1PSID'][0].lstrip('.'), 'google.com')
+        self.assertEqual(by_name['__Secure-1PSID'][2], 'apex-session')
         self.assertEqual(by_name['COMPASS'][0], 'gemini.google.com')
 
 
@@ -406,3 +409,51 @@ class ImportPreviewTest(unittest.TestCase):
     def _session_count(self):
         with self.store.db() as db:
             return db.execute('SELECT COUNT(*) FROM web_credentials').fetchone()[0]
+
+
+class BrowserWalAndOpenLoginTest(unittest.TestCase):
+    def test_copy_cookie_snapshot_merges_wal_updates_without_mutating_source(self):
+        import sqlite3
+        from sidecars.google_web import browser
+
+        with tempfile.TemporaryDirectory() as src_tmp, tempfile.TemporaryDirectory() as dst_tmp:
+            src_db = Path(src_tmp) / 'Cookies'
+            con = sqlite3.connect(str(src_db))
+            con.execute('PRAGMA journal_mode=WAL')
+            con.execute('CREATE TABLE t (k TEXT PRIMARY KEY, v TEXT)')
+            con.execute("INSERT INTO t VALUES ('session', 'old')")
+            con.commit()
+            con.execute("UPDATE t SET v = 'wal_fresh' WHERE k = 'session'")
+            con.commit()
+            # WAL must hold uncommitted-to-main-db page until checkpointed; read snapshot before closing
+            snap_dir = Path(dst_tmp) / 'snap'
+            snap = browser._copy_cookie_snapshot(src_db, snap_dir)
+            snap_con = sqlite3.connect(str(snap))
+            try:
+                val = snap_con.execute("SELECT v FROM t WHERE k = 'session'").fetchone()[0]
+            finally:
+                snap_con.close()
+                con.close()
+            self.assertEqual(val, 'wal_fresh')
+
+    def test_open_profile_login_validates_whitelist_and_uses_safe_argv(self):
+        from types import SimpleNamespace
+        from sidecars.google_web import browser
+        from sidecars.google_web.errors import WebError
+
+        with patch.object(browser.sys, 'platform', 'darwin'), \
+                patch.object(browser, 'available', return_value=True), \
+                patch.object(browser, 'profiles', return_value=[{'id': 'Default', 'label': 'Default'}]), \
+                patch.object(browser.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as mock_run:
+            for bad in ('-evil', '../etc', 'Unknown', '', None):
+                with self.subTest(bad=bad), self.assertRaises(WebError) as raised:
+                    browser.open_profile_login(bad)
+                self.assertEqual(raised.exception.code, 'invalid_profile')
+            mock_run.assert_not_called()
+
+            res = browser.open_profile_login('Default')
+            self.assertEqual(res, {'ok': True, 'profile': 'Default', 'url': browser.GEMINI_APP_URL})
+            mock_run.assert_called_once()
+            argv = mock_run.call_args.args[0]
+            self.assertEqual(argv, ['open', '-na', 'Google Chrome', '--args', '--profile-directory=Default', browser.GEMINI_APP_URL])
+            self.assertFalse(mock_run.call_args.kwargs.get('shell', False))

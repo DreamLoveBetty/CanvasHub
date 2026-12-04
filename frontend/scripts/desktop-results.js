@@ -20,6 +20,9 @@
   let statusDockFrame = null;
   let statusDockResizeObserver = null;
   let statusDockHistoryObserver = null;
+  let statusStore = null;
+  const generationEventsCache = new Map();
+  const generationEventsInflight = new Set();
   const STATUS_TONE_CLASSES = [
     'desk-status-chip--ok',
     'desk-status-chip--warn',
@@ -107,10 +110,18 @@
       'deskHistoryPanel',
       'deskStatusTip',
       'deskStatusTipTitle',
+      'deskStatusTipCount',
       'deskStatusTipSubtitle',
+      'deskStatusTipTasks',
+      'deskStatusTipFilters',
+      'deskStatusTipClearDone',
+      'deskStatusTipTaskList',
+      'deskStatusTipTasksFoot',
       'deskStatusTipDisplay',
       'deskStatusTipMeta',
       'deskStatusTipRaw',
+      'deskStatusTipLocateBtn',
+      'deskStatusTipReauthBtn',
       'deskStatusTipCopy',
       'deskStatusTipClose',
       'deskServiceStatus',
@@ -269,9 +280,124 @@
     if (!transientTimer) renderBottomStatus();
   }
 
+  function ensureStatusStore() {
+    if (!statusStore && window.DesktopTaskStatusStore?.create) {
+      statusStore = window.DesktopTaskStatusStore.create({ maxHistory: 20 });
+    }
+    return statusStore;
+  }
+
+  function currentStatusKey() {
+    return ensureStatusStore()?.getSelected()?.key || statusTipTask?.task_id || '';
+  }
+
+  function syncSelectedStatusFromStore({ renderBottom = true } = {}) {
+    const store = ensureStatusStore();
+    if (!store) return false;
+    const selected = store.getSelected();
+    statusTipTask = selected ? buildStatusTipTask(selected.task) : null;
+    if (statusTipTask && selected) {
+      statusTipTask.status_tone = selected.tone;
+    }
+    if (renderBottom) {
+      const summary = store.formatBottomBar(DEFAULT_STATUS_MESSAGE);
+      setBottomStatus(summary.message, summary.tone);
+    }
+    return true;
+  }
+
+  function enrichOutputTaskSnapshot(task = {}, output = null, resultNodeId = DEFAULT_RESULT_NODE_ID) {
+    const source = task && typeof task === 'object' ? task : {};
+    const params = getTaskParams(source);
+    const outParams = output?.params && typeof output.params === 'object' ? output.params : {};
+    const mergedParams = { ...outParams, ...params };
+    const node = DesktopState.state?.canvas?.nodes?.[resultNodeId];
+    const nodeType = String(node?.type || source.type || output?.type || '').toLowerCase();
+    const googleRoute = String(mergedParams.google_provider_route || '').toLowerCase();
+    let defaultRoute = source.provider_route || source.route || '';
+    if (!defaultRoute) {
+      if (googleRoute === 'google_web') defaultRoute = 'google_web';
+      else if (nodeType === 'comfy') defaultRoute = 'comfy';
+    }
+    let nodeTitle = source.node_title || '';
+    if (!nodeTitle) {
+      const explicitNodeName = String(node?.title || node?.alias || '').trim();
+      const baseLabel = googleRoute === 'google_web'
+        ? 'Gemini Web'
+        : nodeType === 'comfy'
+          ? (mergedParams.workflow_label || mergedParams.workflow || 'ComfyUI')
+          : nodeType === 'kandinsky_sr'
+            ? 'Kandinsky SR 2.0'
+            : nodeType === 'upscale'
+              ? '本地高清放大'
+              : nodeType.includes('google')
+                ? 'Google'
+                : nodeType.includes('gpt')
+                  ? 'GPT'
+                  : '图像生成';
+      const shortNode = resultNodeId ? (['input', 'output'].includes(resultNodeId) ? '' : resultNodeId.slice(-6)) : '';
+      nodeTitle = explicitNodeName || (shortNode ? `${baseLabel} · ${shortNode}` : baseLabel);
+    }
+    return {
+      ...source,
+      node_id: source.node_id || resultNodeId || '',
+      node_title: nodeTitle,
+      ...(defaultRoute ? { provider_route: defaultRoute } : {}),
+      params: mergedParams
+    };
+  }
+
+  function focusOutputNodeStatus(nodeId) {
+    const targetNodeId = String(nodeId || '').trim();
+    if (!targetNodeId) return;
+    const store = ensureStatusStore();
+    if (store?.selectByNode(targetNodeId)) {
+      syncSelectedStatusFromStore({ renderBottom: true });
+      scheduleStatusTipPosition();
+      if (statusTipOpen) renderStatusTip();
+      return;
+    }
+    const output = DesktopState.state?.outputs?.[targetNodeId];
+    if (!output || !outputHasVisibleState(output)) return;
+    const snapshot = enrichOutputTaskSnapshot(taskFromOutputSnapshot(output, output.taskId || ''), output, targetNodeId);
+    const status = String(snapshot.status || 'idle');
+    const tone = DesktopState.isFailure(status)
+      ? 'error'
+      : (DesktopState.isSuccess(status) ? 'success' : 'info');
+    if (store) {
+      store.upsert(snapshot, {
+        message: snapshot.display_error || snapshot.error || snapshot.progress_text || DesktopState.getStatusLabel(status),
+        tone,
+        explicitFocus: true,
+        isTipOpen: statusTipOpen
+      });
+      syncSelectedStatusFromStore({ renderBottom: true });
+    } else {
+      statusTipTask = buildStatusTipTask(snapshot, output);
+      setBottomStatus(snapshot.display_error || snapshot.error || snapshot.progress_text || DEFAULT_STATUS_MESSAGE, tone);
+    }
+    scheduleStatusTipPosition();
+    if (statusTipOpen) renderStatusTip();
+  }
+
   // Shared status presentation port. Does not create image outputs, poll jobs,
   // change provider controls or take ownership of a domain's task lifecycle.
-  function reportTaskStatus({ task, message, tone = 'info' }) {
+  function reportTaskStatus({ task, message, tone = 'info', explicitFocus = false }) {
+    const store = ensureStatusStore();
+    if (store) {
+      const built = buildStatusTipTask(task);
+      built.status_tone = tone;
+      store.upsert(built, {
+        message: message || built.progress_text || DEFAULT_STATUS_MESSAGE,
+        tone,
+        explicitFocus: Boolean(explicitFocus || task?.explicit_focus),
+        isTipOpen: statusTipOpen
+      });
+      syncSelectedStatusFromStore({ renderBottom: true });
+      scheduleStatusTipPosition();
+      if (statusTipOpen && transientTimer) renderStatusTip();
+      return;
+    }
     statusTipTask = buildStatusTipTask(task);
     statusTipTask.status_tone = tone;
     setBottomStatus(message || task?.progress_text || DEFAULT_STATUS_MESSAGE, tone);
@@ -359,6 +485,10 @@
       third_party_image_api: '第三方 API',
       google_gen: 'Google 生成',
       google_edit: 'Google 编辑',
+      google_web: 'Gemini Web',
+      google_web_gen: 'Gemini Web 生成',
+      google_web_edit: 'Gemini Web 编辑',
+      comfy: 'ComfyUI',
       gpt_pool: '账号池 API',
       gpt_pool_fallback: 'GPT 托底',
       gpt_pool_fallback_edit: 'GPT 编辑托底',
@@ -470,17 +600,26 @@
       && historyRect.width > 0 && historyRect.height > 0
       && historyRect.left < window.innerWidth && historyRect.right > 0;
     const extended = Boolean(statusTipTask?.raw_detail);
-    const dock = calculateStatusDock({
+    const hasMultipleTasks = Boolean(statusStore && statusStore.counts().total > 1);
+    const bounds = {
       statusLeft: statusRect?.left ?? viewportPadding,
       statusRight: statusRect?.right ?? window.innerWidth - viewportPadding,
-      historyLeft: historyVisible ? historyRect.left : null,
-      preferredWidth: extended ? 400 : 280
+      historyLeft: historyVisible ? historyRect.left : null
+    };
+    const footerDock = calculateStatusDock({
+      ...bounds,
+      preferredWidth: (extended || hasMultipleTasks) ? 400 : 280
     });
-    status?.style.setProperty('--desk-status-dock-width', `${dock.width}px`);
-    status?.style.setProperty('--desk-status-dock-trailing', `${dock.trailing}px`);
+    const panelDock = hasMultipleTasks
+      ? calculateStatusDock({ ...bounds, preferredWidth: 660 })
+      : footerDock;
+    status?.style.setProperty('--desk-status-dock-width', `${footerDock.width}px`);
+    status?.style.setProperty('--desk-status-dock-trailing', `${footerDock.trailing}px`);
     panel.dataset.extended = String(extended);
-    panel.style.width = `${dock.width}px`;
-    panel.style.left = `${dock.left}px`;
+    panel.dataset.multi = String(hasMultipleTasks);
+    panel.dataset.layout = (hasMultipleTasks && panelDock.width < 540) ? 'compact' : 'split';
+    panel.style.width = `${panelDock.width}px`;
+    panel.style.left = `${panelDock.left}px`;
     panel.style.right = 'auto';
     if (!panel.hidden) {
       const rect = trigger.getBoundingClientRect();
@@ -515,11 +654,150 @@
     scheduleStatusTipPosition();
   }
 
+  function formatEventClock(epochSeconds) {
+    const ts = Number(epochSeconds || 0);
+    if (!ts) return '';
+    const date = new Date(ts > 1e12 ? ts : ts * 1000);
+    if (Number.isNaN(date.getTime())) return '';
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  function formatGenerationEventsSection(events) {
+    if (!Array.isArray(events) || !events.length) return '';
+    const lines = events.slice(-24).map(evt => {
+      const clock = formatEventClock(evt?.created_at);
+      const stage = evt?.stage ? `[${evt.stage}] ` : '';
+      const msg = compactText(evt?.message || evt?.event_type || '');
+      return `${clock ? `[${clock}] ` : ''}${stage}${msg}`.trim();
+    }).filter(Boolean);
+    return lines.length ? `事件时间线 (${events.length} 条)：\n${lines.join('\n')}` : '';
+  }
+
+  function maybeLoadGenerationEvents(task) {
+    const runId = String(task?.last_run_id || '').trim();
+    const getEventsFn = window.DesktopApi?.getGenerationEvents;
+    if (!statusTipOpen || !runId || typeof getEventsFn !== 'function') return '';
+    const cached = generationEventsCache.get(runId);
+    const isTerminal = !DesktopState.isInFlight(task?.status);
+    const stale = !cached || (!cached.terminal && (Date.now() - cached.fetchedAt > 3000));
+    if (stale && !generationEventsInflight.has(runId)) {
+      const expectedKey = currentStatusKey();
+      generationEventsInflight.add(runId);
+      Promise.resolve(getEventsFn(runId, { limit: 50 }))
+        .then(payload => {
+          const items = Array.isArray(payload?.events) ? payload.events : [];
+          generationEventsCache.set(runId, {
+            events: items,
+            terminal: isTerminal,
+            fetchedAt: Date.now()
+          });
+          if (statusTipOpen && (currentStatusKey() === expectedKey || statusTipTask?.last_run_id === runId)) {
+            renderStatusTip();
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          generationEventsInflight.delete(runId);
+        });
+    }
+    return cached ? formatGenerationEventsSection(cached.events) : '';
+  }
+
+  const MONO_META_LABELS = new Set(['任务 ID', 'Run ID', '错误码', '分类', '阶段']);
+
+  function renderStatusTipTasks(selectedKey) {
+    const container = els.deskStatusTipTasks;
+    const store = statusStore;
+    if (!container || !store) {
+      if (container) container.hidden = true;
+      return;
+    }
+    const summary = store.counts();
+    const showList = summary.total > 1;
+    container.hidden = !showList;
+    if (!showList) return;
+    const activeFilter = store.getFilter();
+    if (els.deskStatusTipFilters) {
+      const countsByFilter = { all: summary.total, active: summary.active, failed: summary.failed };
+      const labelsByFilter = { all: '全部', active: '运行', failed: '失败' };
+      els.deskStatusTipFilters.querySelectorAll?.('[data-status-filter]')?.forEach(button => {
+        const key = button.dataset.statusFilter || 'all';
+        const isCurrent = key === activeFilter;
+        button.classList?.toggle?.('is-active', isCurrent);
+        button.setAttribute?.('aria-selected', isCurrent ? 'true' : 'false');
+        button.textContent = `${labelsByFilter[key] || key} ${countsByFilter[key] ?? 0}`;
+      });
+    }
+    const noTerminal = summary.terminal === 0;
+    if (els.deskStatusTipTasksFoot) {
+      els.deskStatusTipTasksFoot.hidden = noTerminal;
+    }
+    if (els.deskStatusTipClearDone) {
+      els.deskStatusTipClearDone.hidden = noTerminal;
+      if (!noTerminal) els.deskStatusTipClearDone.textContent = `清理已完成 (${summary.terminal})`;
+    }
+    if (els.deskStatusTipTaskList) {
+      const items = store.list(activeFilter);
+      if (!items.length) {
+        const emptyText = activeFilter === 'active'
+          ? '暂无运行中的任务'
+          : (activeFilter === 'failed' ? '暂无失败任务' : '暂无任务');
+        els.deskStatusTipTaskList.innerHTML = `<div class="desk-status-tip__task-empty">${emptyText}</div>`;
+        return;
+      }
+      els.deskStatusTipTaskList.innerHTML = items.map(item => {
+        const taskItem = item.task || {};
+        const isSelected = item.key === selectedKey;
+        const title = taskItem.node_title
+          || taskItem.detail_title
+          || readableRoute(inferStatusRoute(taskItem))
+          || item.taskId
+          || '任务';
+        const pct = Number(taskItem.progress || 0);
+        const hasProgress = item.category === 'busy' && Number.isFinite(pct) && pct > 0 && pct < 100;
+        const explicitStatusLabel = compactText(taskItem.status_label || '');
+        const badge = hasProgress
+          ? `${Math.round(pct)}%`
+          : (explicitStatusLabel && explicitStatusLabel.length <= 8
+            ? explicitStatusLabel
+            : DesktopState.getStatusLabel(taskItem.status || 'idle'));
+        const summaryLine = compactText(item.message || taskItem.progress_text || DEFAULT_STATUS_MESSAGE);
+        const progressAttrs = hasProgress
+          ? ` data-progress="${Math.round(pct)}" style="--task-progress:${Math.max(0.04, Math.min(1, pct / 100)).toFixed(3)}"`
+          : '';
+        return `<button type="button" class="desk-status-tip__task-item${isSelected ? ' is-selected' : ''}" role="option" aria-selected="${isSelected ? 'true' : 'false'}" data-task-key="${escapeHtml(item.key)}" data-category="${escapeHtml(item.category)}"${progressAttrs}>`
+          + `<i class="desk-status-tip__task-dot" aria-hidden="true"></i>`
+          + `<span class="desk-status-tip__task-title">${escapeHtml(title)}</span>`
+          + `<span class="desk-status-tip__task-badge">${escapeHtml(badge)}</span>`
+          + `<span class="desk-status-tip__task-summary">${escapeHtml(summaryLine)}</span>`
+          + `</button>`;
+      }).join('');
+    }
+  }
+
   function renderStatusTip() {
     const panel = els.deskStatusTip;
     if (!panel) return;
+    const selectedItem = statusStore?.getSelected() || null;
+    const storeCounts = statusStore?.counts?.() || null;
     const task = getStatusTipTask();
     panel.dataset.extended = String(Boolean(task?.raw_detail));
+    panel.dataset.multi = String(Boolean(storeCounts && storeCounts.total > 1));
+    panel.dataset.hasError = String(Boolean(storeCounts && storeCounts.failed > 0));
+    renderStatusTipTasks(selectedItem?.key || '');
+    if (els.deskStatusTipCount) {
+      if (storeCounts && storeCounts.total > 1) {
+        const parts = [];
+        if (storeCounts.active > 0) parts.push(`运行 ${storeCounts.active}`);
+        if (storeCounts.failed > 0) parts.push(`失败 ${storeCounts.failed}`);
+        els.deskStatusTipCount.textContent = parts.length ? parts.join(' · ') : `${storeCounts.total} 项`;
+        els.deskStatusTipCount.hidden = false;
+      } else {
+        els.deskStatusTipCount.textContent = '';
+        els.deskStatusTipCount.hidden = true;
+      }
+    }
     const status = String(task?.status || 'idle');
     const displaySource = task?.display_error
       || task?.progress_text
@@ -528,7 +806,7 @@
       || DEFAULT_STATUS_MESSAGE;
     const displayInfo = statusDisplayInfo(displaySource);
     const displayMessage = displayInfo.text;
-    const raw = formatStatusRaw(
+    const baseRaw = formatStatusRaw(
       task?.raw_detail
       || task?.raw_error
       || task?.rawError
@@ -536,9 +814,11 @@
       || task?.progress_text
       || ''
     );
+    const timelineSection = maybeLoadGenerationEvents(task);
+    const rawCombined = [baseRaw, timelineSection].filter(Boolean).join('\n\n');
     statusTipRawText = [
       displayMessage ? `用户可读信息：${displayMessage}` : '',
-      raw ? `原始返回信息：\n${raw}` : '',
+      rawCombined ? `原始返回信息：\n${rawCombined}` : '',
       task?.error_code ? `错误码：${task.error_code}` : '',
       task?.error_category ? `错误分类：${task.error_category}` : '',
       task?.task_id ? `task_id：${task.task_id}` : '',
@@ -550,10 +830,32 @@
       els.deskStatusTipDisplay.textContent = displayMessage || DEFAULT_STATUS_MESSAGE;
       els.deskStatusTipDisplay.closest('.desk-status-tip__summary')?.classList.toggle('is-raw-summary', displayInfo.rawSummary);
     }
-    if (els.deskStatusTipRaw) els.deskStatusTipRaw.textContent = raw || '暂无原始返回信息';
+    if (els.deskStatusTipRaw) els.deskStatusTipRaw.textContent = rawCombined || '暂无原始返回信息';
+    if (els.deskStatusTipLocateBtn) {
+      const targetNodeId = String(task?.node_id || '').trim();
+      const canLocate = Boolean(
+        targetNodeId
+        && DesktopState.state?.canvas?.nodes?.[targetNodeId]
+        && typeof window.DesktopCanvas?.selectNode === 'function'
+      );
+      els.deskStatusTipLocateBtn.hidden = !canLocate;
+      els.deskStatusTipLocateBtn.dataset.nodeId = canLocate ? targetNodeId : '';
+    }
+    if (els.deskStatusTipReauthBtn) {
+      const errorCode = String(task?.error_code || '');
+      const needsWebReauth = DesktopState.isFailure(status) && (
+        errorCode === 'web_auth_expired'
+        || /Web 登录态已失效|未找到已登录的 Gemini/.test(`${displaySource} ${rawCombined}`)
+      );
+      els.deskStatusTipReauthBtn.hidden = !needsWebReauth;
+    }
     if (els.deskStatusTipMeta) {
       els.deskStatusTipMeta.innerHTML = statusTipMetaRows(task)
-        .map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`)
+        .map(([label, value]) => {
+          const text = String(value);
+          const monoClass = MONO_META_LABELS.has(label) ? ' class="is-mono"' : '';
+          return `<div><dt>${escapeHtml(label)}</dt><dd${monoClass} title="${escapeHtml(text)}">${escapeHtml(text)}</dd></div>`;
+        })
         .join('');
     }
     resetStatusTipCopyButton();
@@ -564,15 +866,19 @@
   function openStatusTip() {
     const panel = els.deskStatusTip;
     if (!panel) return;
+    statusStore?.markSelectedRead();
+    syncSelectedStatusFromStore({ renderBottom: true });
     statusTipOpen = true;
     panel.hidden = false;
     els.deskStatusMessage?.setAttribute('aria-expanded', 'true');
     renderStatusTip();
+    updateStatusTipPosition();
   }
 
   function closeStatusTip() {
     const panel = els.deskStatusTip;
     statusTipOpen = false;
+    statusStore?.clearPin();
     if (panel) panel.hidden = true;
     els.deskStatusMessage?.setAttribute('aria-expanded', 'false');
   }
@@ -1195,7 +1501,7 @@
     }).join('');
   }
 
-  function applyTask(task, resultNodeId = DEFAULT_RESULT_NODE_ID) {
+  function applyTask(task, resultNodeId = DEFAULT_RESULT_NODE_ID, options = {}) {
     const { state } = DesktopState;
     const output = getOutputState(resultNodeId);
     const status = String(task?.status || 'idle');
@@ -1350,8 +1656,20 @@
       nextBottomTone = 'info';
     }
     if (nextBottomTone) {
-      statusTipTask = buildStatusTipTask(task, output);
-      setBottomStatus(nextBottomMessage, nextBottomTone);
+      const store = ensureStatusStore();
+      const snapshot = enrichOutputTaskSnapshot(task, output, resultNodeId);
+      if (store) {
+        store.upsert(snapshot, {
+          message: nextBottomMessage,
+          tone: nextBottomTone,
+          explicitFocus: Boolean(options?.explicitFocus),
+          isTipOpen: statusTipOpen
+        });
+        syncSelectedStatusFromStore({ renderBottom: true });
+      } else {
+        statusTipTask = buildStatusTipTask(snapshot, output);
+        setBottomStatus(nextBottomMessage, nextBottomTone);
+      }
     }
     if (window.DesktopFileResults?.isFileResultNode?.(resultNodeId)) {
       window.DesktopFileResults.render(resultNodeId, output, task);
@@ -1843,7 +2161,7 @@
       progress_text: message,
       error: message
     };
-    applyTask(task, resultNodeId);
+    applyTask(task, resultNodeId, { explicitFocus: true });
   }
 
   function showTransientMessage(message, tone = 'info') {
@@ -1896,6 +2214,63 @@
       closeStatusTip();
       els.deskStatusMessage?.focus();
     });
+    els.deskStatusTipFilters?.addEventListener('click', event => {
+      event.stopPropagation();
+      const button = event.target?.closest?.('[data-status-filter]');
+      if (!button || !statusStore) return;
+      statusStore.setFilter(button.dataset.statusFilter);
+      renderStatusTip();
+    });
+    els.deskStatusTipClearDone?.addEventListener('click', event => {
+      event.stopPropagation();
+      if (!statusStore) return;
+      statusStore.clearTerminal();
+      syncSelectedStatusFromStore({ renderBottom: true });
+      renderStatusTip();
+    });
+    els.deskStatusTipTaskList?.addEventListener('click', event => {
+      event.stopPropagation();
+      const row = event.target?.closest?.('[data-task-key]');
+      if (!row || !statusStore) return;
+      statusStore.select(row.dataset.taskKey, { pin: true });
+      syncSelectedStatusFromStore({ renderBottom: true });
+      renderStatusTip();
+    });
+    els.deskStatusTipTaskList?.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      if (!statusStore) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const items = statusStore.list(statusStore.getFilter());
+      if (!items.length) return;
+      const currentKey = statusStore.getSelected()?.key || '';
+      const currentIndex = items.findIndex(item => item.key === currentKey);
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex = currentIndex < 0
+        ? 0
+        : (currentIndex + delta + items.length) % items.length;
+      const nextItem = items[nextIndex];
+      if (!nextItem) return;
+      statusStore.select(nextItem.key, { pin: true });
+      syncSelectedStatusFromStore({ renderBottom: true });
+      renderStatusTip();
+      const selectorKey = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(nextItem.key)
+        : nextItem.key;
+      els.deskStatusTipTaskList?.querySelector?.(`[data-task-key="${selectorKey}"]`)?.focus?.();
+    });
+    els.deskStatusTipLocateBtn?.addEventListener('click', event => {
+      event.stopPropagation();
+      const targetNodeId = String(els.deskStatusTipLocateBtn?.dataset?.nodeId || '').trim();
+      if (!targetNodeId) return;
+      closeStatusTip();
+      window.DesktopCanvas?.selectNode?.(targetNodeId);
+    });
+    els.deskStatusTipReauthBtn?.addEventListener('click', event => {
+      event.stopPropagation();
+      closeStatusTip();
+      void window.DesktopSettings?.openTab?.('chatgpt-pool', 'web');
+    });
     els.deskStatusTipCopy?.addEventListener('click', async event => {
       event.stopPropagation();
       try {
@@ -1908,7 +2283,11 @@
       }
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && statusTipOpen) closeStatusTip();
+      if (event.key === 'Escape' && statusTipOpen) {
+        const returnFocus = Boolean(els.deskStatusTip?.contains?.(document.activeElement || null));
+        closeStatusTip();
+        if (returnFocus) els.deskStatusMessage?.focus?.();
+      }
     });
     document.addEventListener('click', event => {
       if (!statusTipOpen) return;
@@ -1994,12 +2373,16 @@
   let taskUnregister = [];
   function init() {
     taskUnregister.forEach(dispose => dispose());
+    statusStore = window.DesktopTaskStatusStore?.create?.({ maxHistory: 20 }) || null;
+    generationEventsCache.clear();
+    generationEventsInflight.clear();
     const registry = DesktopCanvas.getTaskRegistry();
     const outputs = window.DesktopTaskOutputAdapter.create({defaultResultNodeId: DEFAULT_RESULT_NODE_ID, getState: () => DesktopState.state,
       isInFlight: status => DesktopState.isInFlight(status), api: () => DesktopApi,
       applyTask, applyBatch: applyBatchSummary, stopTaskPolling: stopResultPolling, stopBatchPolling});
     taskUnregister = ['generation','batch'].map(domain => registry.register(domain, {
-      client: () => DesktopApi.tasks[domain], ...(domain === 'generation' ? {listCancelable: outputs.listCancelable} : {}),
+      client: () => DesktopApi.tasks[domain],
+      ...(domain === 'generation' ? {listCancelable: outputs.listCancelable, showStatus: focusOutputNodeStatus} : {}),
     }));
     collectElements();
     bindActions();

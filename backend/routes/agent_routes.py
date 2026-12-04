@@ -106,8 +106,63 @@ def _send_agent_error(handler, error, *, AgentRunConflict, AgentRunNotFound, Age
         handler.send_json({"ok": False, "error": str(error)}, 500)
 
 
-def handle_desktop_workflow_save(handler, *, Path, _coerce_bool, json, os, uuid):
-    """Save a desktop workflow JSON file to a user-provided local path."""
+def _is_relative_to(path, root):
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def _has_symlink_component(candidate, resolved_root):
+    """Return True if candidate or any existing component below resolved_root is a symlink."""
+    cur = candidate
+    while True:
+        try:
+            cur_resolved = cur.resolve()
+        except OSError:
+            return True
+        if cur_resolved == resolved_root:
+            return False
+        try:
+            if cur.is_symlink():
+                return True
+        except OSError:
+            return True
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+
+
+def _allowed_workflow_save_roots(Path, os, *, APP_DATA_DIR=None, PROJECT_ROOT=None):
+    roots = [(Path.home() / 'Downloads').expanduser().resolve()]
+    if APP_DATA_DIR:
+        roots.append((Path(APP_DATA_DIR).expanduser().resolve() / 'data' / 'workflows').resolve())
+    raw_extra = str(os.environ.get('CANVASHUB_WORKFLOW_SAVE_DIRS') or '').strip()
+    if raw_extra:
+        for entry in raw_extra.split(os.pathsep):
+            clean = entry.strip()
+            if clean:
+                roots.append(Path(clean).expanduser().resolve())
+    deduped = []
+    for root in roots:
+        if root not in deduped:
+            deduped.append(root)
+    return deduped
+
+
+def handle_desktop_workflow_save(
+    handler,
+    *,
+    Path,
+    _coerce_bool,
+    json,
+    os,
+    uuid,
+    APP_DATA_DIR=None,
+    PROJECT_ROOT=None,
+):
+    """Save a desktop workflow JSON file to a constrained local directory."""
     tmp_path = None
     try:
         data = handler.read_json_body(max_bytes=192 * 1024 * 1024)
@@ -121,10 +176,52 @@ def handle_desktop_workflow_save(handler, *, Path, _coerce_bool, json, os, uuid)
             handler.send_json({"ok": False, "error": "请填写保存路径"}, 400)
             return
 
-        target = Path(raw_path).expanduser()
-        if not target.is_absolute():
-            target = Path.home() / 'Downloads' / target
-        target = target.resolve()
+        candidate = Path(raw_path).expanduser()
+        if not candidate.is_absolute():
+            candidate = Path.home() / 'Downloads' / candidate
+        target = candidate.resolve()
+
+        allowed_roots = _allowed_workflow_save_roots(
+            Path, os, APP_DATA_DIR=APP_DATA_DIR, PROJECT_ROOT=PROJECT_ROOT
+        )
+        matched_roots = [root for root in allowed_roots if _is_relative_to(target, root)]
+        if not matched_roots:
+            handler.send_json(
+                {"ok": False, "error": "工作流仅允许保存到 Downloads 或受信任的工作流目录"},
+                400,
+            )
+            return
+
+        app_data_resolved = Path(APP_DATA_DIR).expanduser().resolve() if APP_DATA_DIR else None
+        project_root_resolved = Path(PROJECT_ROOT).expanduser().resolve() if PROJECT_ROOT else None
+        safe_app_workflows = (app_data_resolved / 'data' / 'workflows').resolve() if app_data_resolved else None
+        comfy_workflows_dir = (project_root_resolved / 'workflows').resolve() if project_root_resolved else None
+
+        if comfy_workflows_dir and _is_relative_to(target, comfy_workflows_dir):
+            handler.send_json({"ok": False, "error": "禁止覆盖系统工作流模板目录"}, 400)
+            return
+        downloads_root = allowed_roots[0]
+        in_downloads = _is_relative_to(target, downloads_root)
+        in_safe_app_workflows = bool(safe_app_workflows and _is_relative_to(target, safe_app_workflows))
+        if not in_downloads and not in_safe_app_workflows:
+            if (app_data_resolved and _is_relative_to(target, app_data_resolved)) or (
+                project_root_resolved and _is_relative_to(target, project_root_resolved)
+            ):
+                handler.send_json({"ok": False, "error": "禁止写入应用配置或代码目录"}, 400)
+                return
+
+        best_root = max(matched_roots, key=lambda root: len(root.parts))
+        if _has_symlink_component(candidate, best_root):
+            handler.send_json({"ok": False, "error": "工作流保存路径不允许包含符号链接"}, 400)
+            return
+        try:
+            if target.is_symlink():
+                handler.send_json({"ok": False, "error": "工作流保存路径不允许为符号链接"}, 400)
+                return
+        except OSError:
+            handler.send_json({"ok": False, "error": "工作流保存路径不可访问"}, 400)
+            return
+
         if not target.name.lower().endswith(('.tcflow.json', '.json')):
             handler.send_json({"ok": False, "error": "工作流文件必须保存为 .tcflow.json 或 .json"}, 400)
             return

@@ -12,4 +12,10 @@
 .desk-app .desk-google-web-account__head strong { min-width: 0; overflow-wrap: anywhere; }
 .desk-app .desk-google-web-account__actions small { margin-right: auto; }
 .desk-app .desk-google-web-capability { display: flex; align-items: center; min-height: 40px; padding: 0 12px; box-sizing: border-box; }
-.desk-app .desk-google-web-capability[hidden] { display: none; }
+.desk-app .desk-google-web-capability[hidden],
+.desk-app .desk-google-web-import[hidden] { display: none; }
+.desk-app .desk-google-web-guide { display: grid; gap: 8px; padding: 10px 12px; border-radius: 8px; }
+.desk-app .desk-google-web-guide__steps { align-items: center; }
+.desk-app .desk-google-web-guide__link { display: inline-flex; align-items: center; min-height: 26px; font-weight: var(--desk-font-weight-semibold, 600); text-decoration: none; }
+.desk-app .desk-google-web-guide__link:hover { text-decoration: underline; }
+.desk-app .desk-google-web-json-toggle { padding-top: 2px; }

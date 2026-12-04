@@ -3764,6 +3764,28 @@
     if (galleryView !== 'mio') mioGallery?.unmount();
     // Video actions live on each expanded video, so the selection basket is not shown there.
     els.deskGalleryPanel?.classList.toggle('desk-gallery--videos', galleryView === 'videos');
+    function restoreGalleryControlChrome(view) {
+      const isMio = view === 'mio';
+      const isSimpleMediaView = ['pinterest', 'videos'].includes(view);
+      if (els.deskGalleryFilterSelect) {
+        els.deskGalleryFilterSelect.hidden = isMio || isSimpleMediaView;
+        if (!isMio) els.deskGalleryFilterSelect.value = galleryFilter;
+      }
+      galleryFacets.setHidden(isMio || isSimpleMediaView || view === 'files');
+      const tagFilter = els.deskGalleryTagInput?.closest('.desk-gallery-tag-filter');
+      if (tagFilter) tagFilter.hidden = isMio || isSimpleMediaView;
+      if (els.deskGalleryTagInput && !isMio && els.deskGalleryTagInput.value !== galleryTag) {
+        els.deskGalleryTagInput.value = galleryTag;
+      }
+      if (els.deskGallerySearchInput) {
+        els.deskGallerySearchInput.placeholder = isMio
+          ? '搜索名称 / 中文说明 / 提示词 / 编号，例如 Kick、蕾丝、P-08'
+          : (view === 'videos'
+            ? '搜索视频文件名 / 提示词 / 9:16'
+            : '搜索提示词 / 文件名 / 16:9 / PNG');
+      }
+    }
+    restoreGalleryControlChrome(galleryView);
     if (galleryView === 'loras') {
       galleryVideoFolder.renderSourceSwitch();
       if (!els.deskGalleryGrid.classList.contains('desk-lora-library')) {
@@ -3787,13 +3809,6 @@
     }
     if (galleryView === 'mio') {
       ['is-prompt-sources', 'is-video-assets', 'is-file-assets', 'is-pinterest'].forEach(name => els.deskGalleryGrid.classList.remove(name));
-      if (els.deskGalleryFilterSelect) els.deskGalleryFilterSelect.hidden = true;
-      galleryFacets.setHidden(true);
-      const tagFilter = els.deskGalleryTagInput?.closest('.desk-gallery-tag-filter');
-      if (tagFilter) tagFilter.hidden = true;
-      if (els.deskGallerySearchInput) {
-        els.deskGallerySearchInput.placeholder = '搜索名称 / 中文说明 / 提示词 / 编号，例如 Kick、蕾丝、P-08';
-      }
       if (!mioGallery?.mounted()) {
         resetGalleryVirtualContent(els.deskGalleryGrid);
         mioGallery?.mount(els.deskGalleryGrid, { query: galleryQuery });
@@ -3801,18 +3816,6 @@
         mioGallery?.setQuery(galleryQuery);
       }
       return;
-    }
-    if (els.deskGalleryFilterSelect) els.deskGalleryFilterSelect.value = galleryFilter;
-    if (els.deskGalleryTagInput && els.deskGalleryTagInput.value !== galleryTag) els.deskGalleryTagInput.value = galleryTag;
-    const isSimpleMediaView = ['pinterest', 'videos'].includes(galleryView);
-    if (els.deskGalleryFilterSelect) els.deskGalleryFilterSelect.hidden = isSimpleMediaView;
-    galleryFacets.setHidden(isSimpleMediaView || galleryView === 'files');
-    const tagFilter = els.deskGalleryTagInput?.closest('.desk-gallery-tag-filter');
-    if (tagFilter) tagFilter.hidden = isSimpleMediaView;
-    if (els.deskGallerySearchInput) {
-      els.deskGallerySearchInput.placeholder = galleryView === 'videos'
-        ? '搜索视频文件名 / 提示词 / 9:16'
-        : '搜索提示词 / 文件名 / 16:9 / PNG';
     }
     renderGalleryStats();
     els.deskGalleryGrid.classList.toggle('is-prompt-sources', galleryView === 'sources');

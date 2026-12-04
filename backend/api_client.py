@@ -928,7 +928,8 @@ def send_telegram(chat_id, photo_path, caption=''):
 
     try:
         if proxy_url:
-            print(f'📡 Telegram 发送使用显式代理: {proxy_url}')
+            masked_proxy = re.sub(r'://[^/@\s]+@', '://***@', str(proxy_url))
+            print(f'📡 Telegram 发送使用显式代理: {masked_proxy}')
         with open(photo_path, 'rb') as f:
             response = telegram_session.post(url,
                 data={'chat_id': resolved_chat_id, 'caption': caption},

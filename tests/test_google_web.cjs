@@ -208,3 +208,94 @@ test('Web panel prefers escaped session identity and keeps the import label as p
   assert.doesNotMatch(html,/<Name>/);
   assert.equal(storage.size,0);
 });
+
+test('expired Chrome import renders recovery guide, keeps JSON errors isolated, and reimports in place', async () => {
+  const {ctx, calls} = fixture();
+  const openedUrls = [];
+  ctx.window.open = (url, target) => openedUrls.push({url, target});
+  vm.runInContext(fs.readFileSync(path.join(root,'frontend/scripts/desktop-google-web.js'),'utf8'),ctx);
+
+  await ctx.DesktopApi.googleWeb('browser-open', {profile: 'Default'});
+  assert.equal(calls.at(-1).url, '/api/google-web/browser-open');
+  assert.deepEqual(calls.at(-1).body, {profile: 'Default'});
+
+  const reqLog = [];
+  let failImport = true;
+  const statusBase = {enabled:true,items:[],stats:{},capabilities:{browser_import:true,backend_available:true}};
+  const ui = ctx.DesktopGoogleWeb.create({escapeHtml:String, onRender(){}, request: async (action, body) => {
+    reqLog.push({action, body});
+    if (action === 'browser-profiles') return {ok:true, items:[{id:'Default', label:'Default'}]};
+    if (action === 'browser-open') return {ok:true, profile: body.profile, url: 'https://gemini.google.com/app'};
+    if (action === 'browser-import') {
+      if (failImport) {
+        const err = new Error('所选会话未找到已登录的 Gemini 账号');
+        err.errorCode = 'web_auth_expired';
+        err.details = {discovery: {primary_reason: 'login_wall'}};
+        throw err;
+      }
+      return {...statusBase, imported: 2, items: [{id:'a', email:'a@example.test', state:'unchecked', enabled:true, source_profile:'Default'}]};
+    }
+    return statusBase;
+  }});
+
+  await ui.refresh();
+  const baseHtml = ui.render();
+  assert.match(baseHtml, /class="desk-google-web-import"\s+hidden/);
+  assert.match(baseHtml, /data-google-web-action="toggle-json"/);
+
+  const click = (action, extraPanel = {}, datasetExtra = {}) => {
+    const control = {dataset:{googleWebAction:action, ...datasetExtra}, closest:()=>extraPanel};
+    ui.handleClick({preventDefault(){}, target:{closest: s => s==='[data-google-web-action]' ? control : null}});
+  };
+  click('browser-profiles');
+  await new Promise(r => setImmediate(r));
+  click('browser-import', {querySelector: s => s.includes('profile') ? {value:'Default'} : null});
+  await new Promise(r => setImmediate(r));
+
+  let html = ui.render();
+  assert.match(html, /data-google-web-guide/);
+  assert.match(html, /Chrome \(Default\) 打开 Gemini 时跳转到了登录页/);
+  assert.match(html, /data-google-web-action="browser-open"/);
+  assert.match(html, /data-google-web-action="browser-reimport"/);
+
+  // Clicking empty accounts-import isolates its error to JSON section and preserves Chrome guide.
+  const emptyJsonPanel = {querySelector: s => s.includes('cookies') ? {value: '   '} : null};
+  click('accounts-import', emptyJsonPanel);
+  html = ui.render();
+  assert.match(html, /请先粘贴有效的 Cookie JSON/);
+  assert.match(html, /data-google-web-guide/);
+  assert.doesNotMatch(html, /class="desk-google-web-import"\s+hidden/);
+
+  // Step 1: open Chrome Profile login page, keeping guide visible.
+  click('browser-open', {}, {googleWebProfile: 'Default'});
+  await new Promise(r => setImmediate(r));
+  assert.equal(reqLog.at(-1).action, 'browser-open');
+  assert.equal(reqLog.at(-1).body.profile, 'Default');
+  assert.match(ui.render(), /data-google-web-guide/);
+
+  // Step 2: re-import succeeds and dismisses guide.
+  failImport = false;
+  click('browser-reimport', {}, {googleWebProfile: 'Default'});
+  await new Promise(r => setImmediate(r));
+  html = ui.render();
+  assert.equal(reqLog.at(-1).action, 'browser-import');
+  assert.equal(reqLog.at(-1).body.profile, 'Default');
+  assert.doesNotMatch(html, /data-google-web-guide/);
+  assert.match(html, /a@example\.test/);
+  assert.equal(openedUrls.length, 0);
+});
+
+test('results status tip exposes reauth action for Web auth expiration and jumps to Gemini Web settings', () => {
+  const resultsSrc = fs.readFileSync(path.join(root, 'frontend/scripts/desktop-results.js'), 'utf8');
+  assert.match(resultsSrc, /'deskStatusTipReauthBtn'/);
+  assert.match(resultsSrc, /errorCode === 'web_auth_expired'/);
+  assert.match(resultsSrc, /openTab\?\.\('chatgpt-pool', 'web'\)/);
+
+  const settingsSrc = fs.readFileSync(path.join(root, 'frontend/scripts/desktop-settings.js'), 'utf8');
+  assert.match(settingsSrc, /activeTab === 'chatgpt-pool' && \['gpt', 'google', 'web'\]\.includes\(subTab\)/);
+  assert.match(settingsSrc, /googlePoolSettings\.selectProvider\?\.\(subTab/);
+
+  const poolSrc = fs.readFileSync(path.join(root, 'frontend/scripts/desktop-google-pool.js'), 'utf8');
+  assert.match(poolSrc, /function selectProvider\(/);
+  assert.match(poolSrc, /return \{ render, handleClick, selectProvider,/);
+});

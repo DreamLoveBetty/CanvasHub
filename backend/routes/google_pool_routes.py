@@ -20,7 +20,22 @@ def create_router(client, *, domain='google-pool'):
         except (ValueError, TypeError):
             handler.send_json({'error': '请求必须为有效JSON对象'}, 400)
         except RuntimeError as e:
-            handler.send_json({'error': str(e)}, 502)
+            payload = {'error': str(e)}
+            error_code = getattr(e, 'error_code', '')
+            if error_code:
+                payload['error_code'] = error_code
+            details = getattr(e, 'details', None)
+            if isinstance(details, dict):
+                disc = details.get('discovery')
+                if isinstance(disc, dict):
+                    safe_disc = {
+                        k: v for k, v in disc.items()
+                        if k in ('primary_reason', 'reason_counts', 'host_kind_counts',
+                                 'slots_tried', 'valid_count', 'stopped_early', 'cookie_presence')
+                    }
+                    if safe_disc:
+                        payload['details'] = {'discovery': safe_disc}
+            handler.send_json(payload, 502)
 
     actions = [
         'config',
@@ -33,7 +48,7 @@ def create_router(client, *, domain='google-pool'):
     ]
     if domain == 'google-web':
         actions = ['config', 'accounts-import', 'account-check', 'account-update',
-                   'account-delete', 'account-expand', 'browser-profiles', 'browser-import']
+                   'account-delete', 'account-expand', 'browser-profiles', 'browser-import', 'browser-open']
     elif domain != 'google-pool':
         raise ValueError('未知 Google 账号服务')
     prefix = '/api/' + domain + '/'

@@ -9,6 +9,7 @@ import re
 import secrets
 import socket
 import tempfile
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -175,37 +176,43 @@ def _detect_local_telegram_proxy() -> str:
     return ""
 
 
+_SETTINGS_LOCK = threading.RLock()
+
+
 def load_app_settings() -> dict[str, Any]:
     """Load project settings without exposing secrets or raising on bad JSON."""
-    return _load_json(_path_from_env("APP_SETTINGS_PATH", DEFAULT_SETTINGS_PATH))
+    with _SETTINGS_LOCK:
+        return _load_json(_path_from_env("APP_SETTINGS_PATH", DEFAULT_SETTINGS_PATH))
 
 
 def save_app_settings(settings: dict[str, Any]) -> None:
     """Atomically save project settings.json while preserving unknown keys."""
-    path = _path_from_env("APP_SETTINGS_PATH", DEFAULT_SETTINGS_PATH)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(settings, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.replace(temp_name, path)
-    finally:
+    with _SETTINGS_LOCK:
+        path = _path_from_env("APP_SETTINGS_PATH", DEFAULT_SETTINGS_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
         try:
-            if os.path.exists(temp_name):
-                os.unlink(temp_name)
-        except Exception:
-            pass
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(settings, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(temp_name, path)
+        finally:
+            try:
+                if os.path.exists(temp_name):
+                    os.unlink(temp_name)
+            except Exception:
+                pass
 
 
 def update_app_settings_section(section: str, patch: dict[str, Any]) -> dict[str, Any]:
     """Update one top-level settings section and return the sanitized section."""
-    settings = load_app_settings()
-    current = settings.get(section) if isinstance(settings.get(section), dict) else {}
-    updated = {**current, **patch}
-    settings[section] = updated
-    save_app_settings(settings)
-    return updated
+    with _SETTINGS_LOCK:
+        settings = load_app_settings()
+        current = settings.get(section) if isinstance(settings.get(section), dict) else {}
+        updated = {**current, **patch}
+        settings[section] = updated
+        save_app_settings(settings)
+        return updated
 
 
 def _telegram_settings() -> dict[str, Any]:
@@ -761,18 +768,19 @@ def _new_chatgpt_pool_auth_key() -> str:
 
 def get_chatgpt_pool_config(ensure_auth_key: bool = False) -> dict[str, Any]:
     """Return sidecar settings. Secret values are only included in this private helper."""
-    settings = load_app_settings()
-    section = settings.get("chatgpt_pool") or {}
-    if not isinstance(section, dict):
-        section = {}
-
     env_auth_key = _as_str(os.environ.get("CHATGPT_POOL_AUTH_KEY"))
-    auth_key = env_auth_key or _as_str(section.get("auth_key"))
-    if ensure_auth_key and not auth_key:
-        auth_key = _new_chatgpt_pool_auth_key()
-        section = {**section, "auth_key": auth_key}
-        settings["chatgpt_pool"] = section
-        save_app_settings(settings)
+    with _SETTINGS_LOCK:
+        settings = load_app_settings()
+        section = settings.get("chatgpt_pool") or {}
+        if not isinstance(section, dict):
+            section = {}
+
+        auth_key = env_auth_key or _as_str(section.get("auth_key"))
+        if ensure_auth_key and not auth_key:
+            auth_key = _new_chatgpt_pool_auth_key()
+            section = {**section, "auth_key": auth_key}
+            settings["chatgpt_pool"] = section
+            save_app_settings(settings)
 
     base_url = _as_str(os.environ.get("CHATGPT_POOL_BASE_URL") or section.get("base_url"))
     if not base_url:

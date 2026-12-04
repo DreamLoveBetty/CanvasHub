@@ -5,6 +5,42 @@ Preserve existing operation order, payloads and failure semantics.
 """
 from __future__ import annotations
 
+import re
+import urllib.parse
+
+
+def _redact_proxy_url(value) -> str:
+    raw = str(value or "").strip()
+    if not raw or "@" not in raw:
+        return raw
+    candidate = raw if "://" in raw else f"http://{raw}"
+    try:
+        parsed = urllib.parse.urlsplit(candidate)
+    except Exception:
+        return re.sub(r"://[^/@\s]+@", "://***@", raw)
+    if parsed.username is None and parsed.password is None:
+        return raw
+    hostname = parsed.hostname or ""
+    if ":" in hostname and not hostname.startswith("["):
+        hostname = f"[{hostname}]"
+    netloc = f"***@{hostname}"
+    if parsed.port is not None:
+        netloc = f"{netloc}:{parsed.port}"
+    redacted = urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+    if "://" not in raw and redacted.startswith("http://"):
+        return redacted[len("http://"):]
+    return redacted
+
+
+def _patch_proxy_url(target, source, key, max_len=512, *, _clean_text) -> None:
+    if key not in source:
+        return
+    incoming = _clean_text(source.get(key), max_len=max_len)
+    existing = _clean_text(target.get(key), max_len=max_len)
+    if existing and incoming == _redact_proxy_url(existing) and "***@" in incoming:
+        return
+    target[key] = incoming
+
 
 def _collect_system_diagnostics(
     *,
@@ -72,7 +108,7 @@ def _collect_system_diagnostics(
         "telegram": {
             "bot_token_configured": bool(telegram_cfg.get("bot_token")),
             "chat_id_configured": bool(telegram_cfg.get("chat_id")),
-            "proxy_url": telegram_cfg.get("proxy_url", ""),
+            "proxy_url": _redact_proxy_url(telegram_cfg.get("proxy_url", "")),
             "delivery_method": "sendDocument",
         },
         "yunwu": {
@@ -216,8 +252,12 @@ def _collect_system_settings(
     cyimg_cfg = get_cyimg_config()
     easycolab_cfg = get_easycolab_config() or {}
     colab_cfg = get_colab_runtime_config() or {}
-    proxy_cfg = get_proxy_config()
-    prompt_source_proxy_cfg = get_proxy_config("prompt_source")
+    proxy_cfg = dict(get_proxy_config() or {})
+    if "proxy_url" in proxy_cfg:
+        proxy_cfg["proxy_url"] = _redact_proxy_url(proxy_cfg.get("proxy_url", ""))
+    prompt_source_proxy_cfg = dict(get_proxy_config("prompt_source") or {})
+    if "proxy_url" in prompt_source_proxy_cfg:
+        prompt_source_proxy_cfg["proxy_url"] = _redact_proxy_url(prompt_source_proxy_cfg.get("proxy_url", ""))
     comfy_cfg = get_comfy_config()
     pinterest_cfg = get_pinterest_config()
     pinterest_browser = get_pinterest_browser_login_capability()
@@ -244,7 +284,7 @@ def _collect_system_settings(
                 "bot_token_length": len(telegram_cfg.get("bot_token") or ""),
                 "chat_id": telegram_cfg.get("chat_id", ""),
                 "allowed_user_ids": sorted(TELEGRAM_AUTH_ALLOWED_IDS),
-                "proxy_url": telegram_cfg.get("proxy_url", ""),
+                "proxy_url": _redact_proxy_url(telegram_cfg.get("proxy_url", "")),
             },
             "yunwu": {
                 "api_key_configured": bool(get_yunwu_api_key()),
@@ -452,7 +492,7 @@ def _sanitize_system_settings_patch(
     telegram_data = _settings_dict(data.get("telegram"))
     _patch_secret(telegram, telegram_data, "bot_token")
     _patch_text(telegram, telegram_data, "chat_id", max_len=128)
-    _patch_text(telegram, telegram_data, "proxy_url", max_len=512)
+    _patch_proxy_url(telegram, telegram_data, "proxy_url", max_len=512, _clean_text=_clean_text)
     if "allowed_user_ids" in telegram_data:
         telegram["allowed_user_ids"] = _clean_text_list(telegram_data.get("allowed_user_ids"))
     if telegram_data:
@@ -511,9 +551,9 @@ def _sanitize_system_settings_patch(
         easycolab["base_url"] = str(easycolab.get("base_url") or "").strip().rstrip("/")
     _patch_secret(easycolab, easycolab_data, "password")
     if "use_local_session" in easycolab_data:
-        easycolab["use_local_session"] = bool(easycolab_data["use_local_session"])
+        easycolab["use_local_session"] = _coerce_bool(easycolab_data["use_local_session"], True)
     if "auto_load_model" in easycolab_data:
-        easycolab["auto_load_model"] = bool(easycolab_data["auto_load_model"])
+        easycolab["auto_load_model"] = _coerce_bool(easycolab_data["auto_load_model"], True)
     if "task_timeout_seconds" in easycolab_data:
         try:
             easycolab["task_timeout_seconds"] = max(
@@ -636,7 +676,7 @@ def _sanitize_system_settings_patch(
         if "enabled" in proxy_data:
             settings[bool_key] = _coerce_bool(proxy_data.get("enabled"), False)
         if "proxy_url" in proxy_data:
-            settings[url_key] = _clean_text(proxy_data.get("proxy_url"), max_len=512)
+            _patch_proxy_url(settings, {url_key: proxy_data.get("proxy_url")}, url_key, max_len=512, _clean_text=_clean_text)
 
     _validate_public_mode_password(settings, server_config=_server_config_from_settings_snapshot(settings))
     return settings

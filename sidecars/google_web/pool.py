@@ -40,10 +40,21 @@ class WebPool:
     def failure(self, account_id, error):
         try:
             account = self.store.get(account_id)
+            details = getattr(error, 'details', None)
+            if (
+                error.code == 'web_upstream_rejected'
+                and isinstance(details, dict)
+                and details.get('image_tool_started') is True
+            ):
+                cooldown = min(10, self.settings.cooldown_seconds)
+            elif error.status == 429 or error.code == 'web_execution_unknown':
+                cooldown = self.settings.cooldown_seconds
+            else:
+                cooldown = 0
             self.store.patch(account_id, {
                 'last_error': str(error), 'failure_count': account.get('failure_count', 0) + 1,
                 'requires_relogin': error.code in ('web_auth_expired', 'web_account_changed'),
-                'cooldown_until': time.time() + self.settings.cooldown_seconds if error.status == 429 or error.code == 'web_execution_unknown' else 0,
+                'cooldown_until': time.time() + cooldown if cooldown else 0,
             })
         except WebError:
             pass

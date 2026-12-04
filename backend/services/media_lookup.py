@@ -5,32 +5,73 @@ Preserve existing operation order, payloads and failure semantics.
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+
+def _validate_single_filename(filename):
+    name = str(filename or '').strip()
+    if not name or '\x00' in name or '/' in name or '\\' in name:
+        return None
+    if name in {'.', '..'} or os.path.basename(name) != name:
+        return None
+    return name
+
+
+def _safe_regular_file_under(root_dir, filename):
+    valid_name = _validate_single_filename(filename)
+    if not valid_name:
+        return None
+    try:
+        root_resolved = Path(root_dir).expanduser().resolve()
+    except OSError:
+        return None
+    if not root_resolved.is_dir():
+        return None
+    candidate = root_resolved / valid_name
+    try:
+        if candidate.is_symlink():
+            return None
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if resolved.parent != root_resolved or resolved.is_symlink() or not resolved.is_file():
+        return None
+    return resolved
+
 
 def _resolve_download_file(filename, *, image_lookup_roots, time):
-    if not filename:
+    valid_name = _validate_single_filename(filename)
+    if not valid_name:
         return None
 
     for downloads_root in image_lookup_roots():
-        direct_path = downloads_root / filename
-        if direct_path.exists():
+        root_path = Path(downloads_root).expanduser()
+        direct_path = _safe_regular_file_under(root_path, valid_name)
+        if direct_path is not None:
             return direct_path
 
-        today_path = downloads_root / time.strftime('%Y-%m-%d') / filename
-        if today_path.exists():
-            return today_path
+        today_dir = root_path / time.strftime('%Y-%m-%d')
+        try:
+            if not today_dir.is_symlink():
+                today_path = _safe_regular_file_under(today_dir, valid_name)
+                if today_path is not None:
+                    return today_path
+        except OSError:
+            pass
 
         try:
             subdirs = sorted(
-                (p for p in downloads_root.iterdir() if p.is_dir()),
+                (p for p in root_path.iterdir() if p.is_dir() and not p.is_symlink()),
                 key=lambda p: p.name,
                 reverse=True,
             )
-        except FileNotFoundError:
+        except (FileNotFoundError, OSError):
             continue
 
         for subdir in subdirs:
-            candidate = subdir / filename
-            if candidate.exists():
+            candidate = _safe_regular_file_under(subdir, valid_name)
+            if candidate is not None:
                 return candidate
 
     return None

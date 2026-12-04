@@ -5,6 +5,9 @@ Preserve existing operation order, payloads and failure semantics.
 """
 from __future__ import annotations
 
+import ipaddress
+import os
+
 
 def _load_auth_password(*, get_miniapp_access_password):
     return get_miniapp_access_password()
@@ -76,20 +79,57 @@ def _auth_enabled(*, AUTH_PASSWORD):
     return bool(AUTH_PASSWORD)
 
 
+def _parse_ip(raw_ip):
+    text = str(raw_ip or '').strip()
+    if not text:
+        return None
+    if '%' in text:
+        text = text.split('%', 1)[0].strip()
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(remote_ip):
+    peer = _parse_ip(remote_ip)
+    if peer is None:
+        return False
+    raw_proxies = str(os.environ.get('MINIAPP_TRUSTED_PROXIES') or '').strip()
+    if not raw_proxies:
+        return False
+    for entry in raw_proxies.split(','):
+        token = entry.strip()
+        if not token:
+            continue
+        try:
+            network = ipaddress.ip_network(token, strict=False)
+        except ValueError:
+            continue
+        if peer in network:
+            return True
+    return False
+
+
 def _request_client_ip(headers, client_address):
-    cf_ip = str(headers.get('CF-Connecting-IP') or '').strip()
-    if cf_ip:
-        return cf_ip
+    try:
+        remote_raw = str(client_address[0] or '').strip()
+    except Exception:
+        remote_raw = ''
+    if not _is_trusted_proxy(remote_raw):
+        return remote_raw
+    cf_ip = _parse_ip(headers.get('CF-Connecting-IP'))
+    if cf_ip is not None:
+        return str(cf_ip)
     xff = str(headers.get('X-Forwarded-For') or '').strip()
     if xff:
-        return xff.split(',', 1)[0].strip()
-    real_ip = str(headers.get('X-Real-IP') or '').strip()
-    if real_ip:
-        return real_ip
-    try:
-        return str(client_address[0] or '').strip()
-    except Exception:
-        return ''
+        first_xff = _parse_ip(xff.split(',', 1)[0])
+        if first_xff is not None:
+            return str(first_xff)
+    real_ip = _parse_ip(headers.get('X-Real-IP'))
+    if real_ip is not None:
+        return str(real_ip)
+    return remote_raw
 
 
 def _login_lock_state(

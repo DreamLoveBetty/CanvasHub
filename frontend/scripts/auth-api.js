@@ -142,7 +142,8 @@
     const value = String(token || '').trim();
     if (!value) return;
     try {
-      document.cookie = `miniapp_auth=${encodeURIComponent(value)}; Max-Age=${7 * 24 * 60 * 60}; Path=/; SameSite=Lax`;
+      const secureAttr = window.location?.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `miniapp_auth=${encodeURIComponent(value)}; Max-Age=${7 * 24 * 60 * 60}; Path=/; SameSite=Lax${secureAttr}`;
     } catch (e) {}
   }
 
@@ -241,7 +242,13 @@
       let data = {};
       try { data = await resp.json(); } catch (e) {}
       if (!resp.ok) {
-        throw new Error(data.error || ('HTTP ' + resp.status));
+        const err = new Error(data.error || ('HTTP ' + resp.status));
+        err.status = resp.status;
+        if (data && typeof data === 'object') {
+          if (data.error_code) err.errorCode = String(data.error_code);
+          if (data.details && typeof data.details === 'object') err.details = data.details;
+        }
+        throw err;
       }
       return data;
     },

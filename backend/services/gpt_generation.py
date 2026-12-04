@@ -501,6 +501,9 @@ def process_gpt_edit_task(
             _append_task_route_trace(task_id, trace_route, 'started', f'正在调用{provider_label}', timeout_seconds=provider_timeout_seconds)
             _record_generation_event(task_id, 'provider_call_started', '开始调用 Codex 编辑 provider', stage='calling_gpt_edit', payload={'provider': 'codex', 'route': 'codex_edit'})
 
+            codex_exc = None
+            codex_error = None
+            result = None
             try:
                 result = edit_image_gpt_codex(
                     prompt,
@@ -518,13 +521,110 @@ def process_gpt_edit_task(
                     provider_env=provider_env,
                 )
             except Exception as provider_exc:
-                _append_task_route_trace(task_id, trace_route, 'failed', str(provider_exc))
-                raise
-            if not result.get('success'):
-                provider_error = result.get('error', f'{provider_label} 失败')
-                _append_task_route_trace(task_id, trace_route, 'failed', provider_error)
-                raise RuntimeError(_format_gpt_provider_error(provider_error))
-            result['codex_auth_source'] = codex_auth_source
+                codex_exc = provider_exc
+                codex_error = str(provider_exc)
+                _append_task_route_trace(task_id, trace_route, 'failed', codex_error)
+            else:
+                if not result.get('success'):
+                    codex_error = result.get('error', f'{provider_label} 失败')
+                    _append_task_route_trace(task_id, trace_route, 'failed', codex_error)
+                else:
+                    result['codex_auth_source'] = codex_auth_source
+
+            if codex_error is not None:
+                if _is_task_canceled(task_id) or (isinstance(result, dict) and result.get('canceled')):
+                    _finish_canceled_gpt_task(task_id, result if isinstance(result, dict) else {'success': False, 'canceled': True, 'error': 'canceled'})
+                    return
+                pool_cfg = get_chatgpt_pool_config(ensure_auth_key=True)
+                if not pool_cfg.get('enabled'):
+                    if codex_exc is not None:
+                        raise codex_exc
+                    raise RuntimeError(_format_gpt_provider_error(codex_error))
+
+                provider_error_text = _format_gpt_provider_error(codex_error)
+                pool_started = time.monotonic()
+                _append_task_route_trace(
+                    task_id,
+                    'chatgpt_pool_edit',
+                    'started',
+                    '正在调用 ChatGPT 账号池图片编辑 API',
+                    timeout_seconds=provider_timeout_seconds,
+                )
+                update_task_status(
+                    task_id,
+                    'fallback_running',
+                    f'{provider_error_text}，切换 ChatGPT 账号池托底...',
+                    stage='fallback_running',
+                )
+                send_status_notification(task_id, f'{provider_error_text}，切换 ChatGPT 账号池托底中...', '🛟')
+                _record_generation_event(
+                    task_id,
+                    'provider_call_started',
+                    '开始调用 ChatGPT 账号池图片编辑 API',
+                    stage='fallback_running',
+                    payload={'provider': 'chatgpt_pool', 'route': 'chatgpt_pool_edit', 'fallback_from': 'codex_edit'},
+                )
+                pool_model_resolution = resolve_route_model(
+                    'chatgpt_pool',
+                    requested_main_model,
+                    reasoning_effort=requested_reasoning_effort,
+                )
+                pool_main_model = pool_model_resolution.get('model') or requested_main_model
+                pool_reasoning_effort = pool_model_resolution.get('reasoning_effort') or requested_reasoning_effort
+                if pool_model_resolution.get('adapted'):
+                    _append_task_route_trace(
+                        task_id,
+                        'chatgpt_pool_edit',
+                        'model_adapted',
+                        f"账号池不支持 {requested_main_model}，已改用 {pool_main_model}",
+                    )
+                try:
+                    result = edit_image_gpt_pool(
+                        prompt,
+                        images,
+                        ratio=ratio,
+                        resolution=resolution,
+                        quality=quality,
+                        moderation=moderation,
+                        mask=mask,
+                        prompt_mode=prompt_mode,
+                        main_model=pool_main_model,
+                    )
+                except Exception as pool_exc:
+                    _append_task_route_trace(
+                        task_id,
+                        'chatgpt_pool_edit',
+                        'failed',
+                        str(pool_exc),
+                        elapsed_seconds=int(time.monotonic() - pool_started),
+                    )
+                    raise
+                if not result.get('success'):
+                    provider_error = result.get('error', 'ChatGPT 账号池图片编辑 API 失败')
+                    _append_task_route_trace(
+                        task_id,
+                        'chatgpt_pool_edit',
+                        'failed',
+                        provider_error,
+                        elapsed_seconds=int(time.monotonic() - pool_started),
+                    )
+                    raise RuntimeError(_format_gpt_pool_error(provider_error))
+
+                result['fallback_source'] = 'chatgpt_pool'
+                result['gpt_provider_route'] = 'chatgpt_pool'
+                use_chatgpt_pool = True
+                model_resolution = pool_model_resolution
+                main_model = pool_main_model
+                reasoning_effort = pool_reasoning_effort
+                task_provider = 'chatgpt_pool'
+                task_route = 'chatgpt_pool_edit'
+                _append_task_route_trace(
+                    task_id,
+                    'chatgpt_pool_edit',
+                    'succeeded',
+                    'ChatGPT 账号池图片编辑 API 成功返回',
+                    elapsed_seconds=int(time.monotonic() - pool_started),
+                )
         _annotate_gpt_route_result(
             result,
             model_resolution,
@@ -590,6 +690,8 @@ def process_gpt_edit_task(
             'provider_total_timeout_seconds': provider_timeout_seconds,
             'codex_auth_source': result.get('codex_auth_source'),
             'request_endpoint': result.get('request_endpoint'),
+            'route_trace': (get_task(task_id) or {}).get('params', {}).get('route_trace'),
+            'fallback_source': result.get('fallback_source'),
             'revised_prompt': result.get('revised_prompt'),
             'revised_prompts': result.get('revised_prompts'),
             'actual_sizes': result.get('actual_sizes'),

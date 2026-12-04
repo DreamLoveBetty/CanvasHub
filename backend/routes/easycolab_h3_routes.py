@@ -46,7 +46,7 @@ def create_router(service):
                 response = service.submit(body)
                 handler.send_json(response, 202)
                 return
-            raise ValueError("未知 EasyColab H3 操作")
+            raise ValueError("未知 Colab 云端 H3 操作")
         except (ValueError, TypeError) as exc:
             handler.send_json({"ok": False, "error": str(exc)}, 400)
         except RuntimeError as exc:
@@ -54,7 +54,7 @@ def create_router(service):
         except (BrokenPipeError, ConnectionResetError):
             return
         except Exception:
-            handler.send_json({"ok": False, "error": "EasyColab H3 服务暂不可用，请稍后重试"}, 502)
+            handler.send_json({"ok": False, "error": "Colab 云端服务暂不可用，请稍后重试"}, 502)
 
     return ProtectedRouter({
         ("GET", "/api/easycolab_h3/catalog"): lambda h: handle(h, "catalog"),

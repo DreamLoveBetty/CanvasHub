@@ -410,15 +410,24 @@
       } finally { busy = false; onRender(); }
     }
 
+    function selectProvider(next, { render: shouldRender = true, refresh: shouldRefresh = true, force = false } = {}) {
+      const target = next === 'google' ? 'google' : next === 'web' && webSettings ? 'web' : 'gpt';
+      if (!force && provider === target) return target;
+      provider = target;
+      if (shouldRender) onRender();
+      if (shouldRefresh) {
+        if (provider === 'google' && !status && !busy) void run('status');
+        if (provider === 'web') void webSettings.refresh();
+        if (provider === 'gpt') onGptSelected();
+      }
+      return target;
+    }
+
     function handleClick(event) {
       const tab = event.target.closest('[data-google-pool-provider]');
       if (tab) {
         event.preventDefault();
-        provider = tab.dataset.googlePoolProvider === 'google' ? 'google' : tab.dataset.googlePoolProvider === 'web' && webSettings ? 'web' : 'gpt';
-        onRender();
-        if (provider === 'google' && !status && !busy) void run('status');
-        if (provider === 'web') void webSettings.refresh();
-        if (provider === 'gpt') onGptSelected();
+        selectProvider(tab.dataset.googlePoolProvider, { force: true });
         return true;
       }
       if (provider === 'web') return webSettings.handleClick(event);
@@ -447,7 +456,7 @@
       void run(action, body);
       return true;
     }
-    return { render, handleClick,
+    return { render, handleClick, selectProvider,
       handleChange: event => provider === 'web' && webSettings?.handleChange(event),
       isGoogle: () => provider !== 'gpt', refresh: () => provider === 'web' ? webSettings.refresh() : run('status') };
   }

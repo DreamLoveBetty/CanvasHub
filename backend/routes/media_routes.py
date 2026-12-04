@@ -5,6 +5,10 @@ Preserve existing operation order, payloads and failure semantics.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
+from ..services.media_lookup import _safe_regular_file_under
+
 
 def handle_asset_videos(
     handler,
@@ -53,18 +57,18 @@ def handle_asset_video_delete(handler, *, delete_videos):
 def handle_image(handler, filename, *, _resolve_download_file, mimetypes, os):
     """处理图片请求（archive directory, with legacy fallback）"""
     filepath = _resolve_download_file(filename)
-    
-    if filepath and os.path.exists(filepath):
+    file_obj = Path(filepath) if filepath else None
+
+    if file_obj and not file_obj.is_symlink() and file_obj.is_file():
         from urllib.parse import urlparse, parse_qs
-        from pathlib import Path
         from ..services.image_preview import preview_png
-        preview = Path(filepath).suffix.lower() in ('.tif','.tiff') and parse_qs(urlparse(getattr(handler, 'path', '')).query).get('preview') == ['1']
+        preview = file_obj.suffix.lower() in ('.tif', '.tiff') and parse_qs(urlparse(getattr(handler, 'path', '')).query).get('preview') == ['1']
         try:
-            data = preview_png(filepath) if preview else Path(filepath).read_bytes()
+            data = preview_png(file_obj) if preview else file_obj.read_bytes()
         except (ValueError, OSError):
             handler.send_error(422, 'Image preview unavailable')
             return
-        content_type = 'image/png' if preview else mimetypes.guess_type(str(filepath))[0] or 'application/octet-stream'
+        content_type = 'image/png' if preview else mimetypes.guess_type(str(file_obj))[0] or 'application/octet-stream'
         handler.send_response(200)
         handler.send_header('Content-Type', content_type)
         handler._apply_cors_headers()
@@ -312,9 +316,10 @@ def handle_thumb(
 
 def handle_google_output(handler, filename, *, DIRECTORY, os):
     """处理 google_outputs 目录的图片请求"""
-    filepath = os.path.join(DIRECTORY, 'google_outputs', filename)
-    
-    if os.path.exists(filepath):
+    google_dir = Path(DIRECTORY) / 'google_outputs'
+    filepath = _safe_regular_file_under(google_dir, filename)
+
+    if filepath is not None:
         handler.send_response(200)
         handler.send_header('Content-Type', 'image/png')
         handler._apply_cors_headers()
@@ -327,11 +332,23 @@ def handle_google_output(handler, filename, *, DIRECTORY, os):
 
 def handle_gpt_output(handler, filename, *, DIRECTORY, ensure_gpt_preview_image, os, safe_basename):
     """处理 gpt_outputs 目录的图片请求"""
-    safe_name = safe_basename(filename)
-    preview_path = ensure_gpt_preview_image(safe_name)
-    filepath = str(preview_path) if preview_path else os.path.join(DIRECTORY, 'gpt_outputs', safe_name)
-    
-    if os.path.exists(filepath):
+    gpt_dir = Path(DIRECTORY) / 'gpt_outputs'
+    filepath = _safe_regular_file_under(gpt_dir, filename)
+    if filepath is None:
+        from ..services.media_lookup import _validate_single_filename
+        safe_name = _validate_single_filename(filename)
+        if safe_name:
+            preview_path = ensure_gpt_preview_image(safe_name)
+            if preview_path:
+                filepath = _safe_regular_file_under(gpt_dir, Path(preview_path).name)
+    elif filepath.name.endswith('_preview.png'):
+        preview_path = ensure_gpt_preview_image(filepath.name)
+        if preview_path:
+            checked_preview = _safe_regular_file_under(gpt_dir, Path(preview_path).name)
+            if checked_preview is not None:
+                filepath = checked_preview
+
+    if filepath is not None:
         handler.send_response(200)
         handler.send_header('Content-Type', 'image/png')
         handler._apply_cors_headers()

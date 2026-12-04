@@ -7,6 +7,16 @@ from __future__ import annotations
 import requests
 
 
+class GooglePoolError(RuntimeError):
+    """Sanitized upstream account-service error carrying structured error metadata."""
+
+    def __init__(self, message, *, status_code=502, error_code='', details=None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_code = error_code
+        self.details = details
+
+
 class GooglePoolClient:
     def __init__(self, get_transport, session_factory=requests.Session, *, domain='google-pool'):
         self.get_transport = get_transport
@@ -36,7 +46,8 @@ class GooglePoolClient:
         }
         if self.domain == 'google-web':
             allowed = {'status', 'config', 'accounts-import', 'account-check',
-                       'account-update', 'account-delete', 'account-expand', 'browser-profiles', 'browser-import'}
+                       'account-update', 'account-delete', 'account-expand', 'browser-profiles',
+                       'browser-import', 'browser-open'}
         if action not in allowed:
             raise ValueError('未知 Google 账号池操作')
         base, headers = self.connection()
@@ -54,8 +65,17 @@ class GooglePoolClient:
                     data = r.json()
                     if not 200 <= r.status_code < 300:
                         message = data.get('error') if isinstance(data, dict) else None
-                        raise RuntimeError(
-                            message or f'Google账号服务返回HTTP {r.status_code}'
+                        error_code = str(data.get('error_code') or '') if isinstance(data, dict) else ''
+                        details = (
+                            data.get('details')
+                            if isinstance(data, dict) and isinstance(data.get('details'), dict)
+                            else None
+                        )
+                        raise GooglePoolError(
+                            message or f'Google账号服务返回HTTP {r.status_code}',
+                            status_code=r.status_code,
+                            error_code=error_code,
+                            details=details,
                         )
                     if not isinstance(data, dict):
                         raise ValueError()

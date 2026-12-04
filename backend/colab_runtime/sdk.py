@@ -35,7 +35,9 @@ _ASSIGN_ENV_DEPTH = 0
 _ASSIGN_ENV_PREV: str | None = None
 
 _PROXY_ENV_LOCK = threading.Lock()
+_PROXY_ENV_COND = threading.Condition(_PROXY_ENV_LOCK)
 _PROXY_ENV_DEPTH = 0
+_PROXY_ENV_ACTIVE: tuple[str, str] | None = None
 _PROXY_ENV_PREV: dict[str, str | None] = {}
 
 _RELAX_SCOPE_LOCK = threading.Lock()
@@ -272,16 +274,20 @@ def relax_oauth_token_scope():
 @contextlib.contextmanager
 def scoped_proxy_env(proxies: dict[str, str] | None = None):
     """Temporarily export explicit proxy URLs to env for ``jupyter_kernel_client``."""
-    global _PROXY_ENV_DEPTH, _PROXY_ENV_PREV
+    global _PROXY_ENV_DEPTH, _PROXY_ENV_ACTIVE, _PROXY_ENV_PREV
     http_url = str((proxies or {}).get("http") or "").strip()
     https_url = str((proxies or {}).get("https") or http_url).strip()
     if not http_url and not https_url:
         yield
         return
+    target = (http_url, https_url)
     keys = ("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY")
-    with _PROXY_ENV_LOCK:
+    with _PROXY_ENV_COND:
+        while _PROXY_ENV_DEPTH > 0 and _PROXY_ENV_ACTIVE != target:
+            _PROXY_ENV_COND.wait()
         if _PROXY_ENV_DEPTH == 0:
             _PROXY_ENV_PREV = {k: os.environ.get(k) for k in keys}
+            _PROXY_ENV_ACTIVE = target
             if http_url:
                 os.environ["http_proxy"] = http_url
                 os.environ["HTTP_PROXY"] = http_url
@@ -292,7 +298,7 @@ def scoped_proxy_env(proxies: dict[str, str] | None = None):
     try:
         yield
     finally:
-        with _PROXY_ENV_LOCK:
+        with _PROXY_ENV_COND:
             _PROXY_ENV_DEPTH = max(0, _PROXY_ENV_DEPTH - 1)
             if _PROXY_ENV_DEPTH == 0:
                 for k in keys:
@@ -302,6 +308,8 @@ def scoped_proxy_env(proxies: dict[str, str] | None = None):
                     else:
                         os.environ[k] = prev
                 _PROXY_ENV_PREV = {}
+                _PROXY_ENV_ACTIVE = None
+                _PROXY_ENV_COND.notify_all()
 
 
 def parse_ws_proxy_kwargs(proxies: dict[str, str] | None = None) -> dict[str, Any]:

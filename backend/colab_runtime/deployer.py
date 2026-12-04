@@ -232,6 +232,7 @@ def _execute_on_runtime(
     on_output: Callable[[str], None] | None = None,
     on_kernel_started: Callable[[str], None] | None = None,
     on_session_started: Callable[[str], None] | None = None,
+    prepare_retry: Callable[[], str] | None = None,
 ) -> list[dict[str, Any]]:
     sdk = require_sdk()
     wall_timeout = max(0.2, float(timeout))
@@ -240,7 +241,7 @@ def _execute_on_runtime(
     # wall-clock / cancel deadlines via our watchdog thread + _abort_runtime().
     internal_timeout = max(wall_timeout + 120.0, 600.0)
 
-    def _run_once(use_saved: bool) -> list[dict[str, Any]]:
+    def _run_once(use_saved: bool, exec_code: str) -> list[dict[str, Any]]:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("已取消唤醒")
 
@@ -295,7 +296,7 @@ def _execute_on_runtime(
             if on_output is not None:
                 exec_kwargs["output_hook"] = _hook
             try:
-                outputs = rt.execute_code(code, **exec_kwargs)
+                outputs = rt.execute_code(exec_code, **exec_kwargs)
                 if abort_reason["kind"] == "canceled":
                     raise RuntimeError("已取消唤醒")
                 if abort_reason["kind"] == "timeout":
@@ -318,9 +319,9 @@ def _execute_on_runtime(
                 except Exception:
                     pass
 
-    has_saved = bool(getattr(session_state, "kernel_id", None) or getattr(session_state, "session_id", None))
+    has_saved = bool(getattr(session_state, "kernel_id", None))
     try:
-        return _run_once(has_saved)
+        return _run_once(has_saved, code)
     except TimeoutError:
         raise
     except Exception:
@@ -332,7 +333,8 @@ def _execute_on_runtime(
             session_state.kernel_id = None
         if hasattr(session_state, "session_id"):
             session_state.session_id = None
-        return _run_once(False)
+        retry_code = prepare_retry() if prepare_retry is not None else code
+        return _run_once(False, retry_code)
 
 
 def _upload_with_retries(contents: Any, local_path: Path, remote_path: str, *, attempts: int = 4) -> None:
@@ -379,7 +381,7 @@ def _stage_password_and_build_code(
 
 
 _CANVASHUB_LAUNCHER_PY = r"""
-import asyncio, atexit, base64, contextlib, hmac, os, re, runpy, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
+import asyncio, atexit, base64, contextlib, hashlib, hmac, os, re, runpy, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 
 if "/content" not in sys.path:
     sys.path.insert(0, "/content")
@@ -431,10 +433,16 @@ def _python_authenticated_ingress(password, _ports=None):
             cname = name.strip()
             sval = val.strip()
             lname = cname.lower()
-            if lname == "content-length" and lname in lower_map and lower_map[lname] != sval:
-                return None, None, None
+            if lname == "content-length":
+                if lname in lower_map or not sval or not sval.isascii() or not sval.isdigit():
+                    return None, None, None
+            elif lname == "transfer-encoding":
+                if lname in lower_map or sval.strip().lower() != "chunked":
+                    return None, None, None
             raw_list.append((cname, sval))
             lower_map[lname] = sval
+        if "transfer-encoding" in lower_map and "content-length" in lower_map:
+            return None, None, None
         return req_line, raw_list, lower_map
 
     async def _send_simple(writer, status_line, extra_headers=()):
@@ -740,14 +748,35 @@ def _python_authenticated_ingress(password, _ports=None):
 
 _orig_setup_tunnel = _net.setup_tunnel
 _cf_proc = None
+DEFAULT_CLOUDFLARED_VERSION = "2026.11.2"
+DEFAULT_CLOUDFLARED_SHA256 = "56f13335143ec0e22772963290683a84a04114a35ec64cbc794a4d39ff9bb8cf"
 
 def _cleanup_cf():
     global _cf_proc
-    if _cf_proc is not None and _cf_proc.poll() is None:
-        try:
-            _cf_proc.terminate()
-        except Exception:
-            pass
+    proc = _cf_proc
+    _cf_proc = None
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3.0)
+            except Exception:
+                proc.kill()
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    finally:
+        stdout = getattr(proc, "stdout", None)
+        if stdout is not None:
+            try:
+                stdout.close()
+            except Exception:
+                pass
 
 atexit.register(_cleanup_cf)
 
@@ -759,18 +788,41 @@ def _ensure_cloudflared():
     if os.path.isfile(target):
         os.chmod(target, 0o755)
         return target
-    print("[CanvasHub] Gradio 隧道不可用，正在下载 cloudflared 备用隧道...", flush=True)
-    subprocess.run(
-        [
-            "curl", "-fsSL",
-            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64",
-            "-o", target + ".part",
-        ],
-        check=True,
-        timeout=90,
-    )
-    os.chmod(target + ".part", 0o755)
-    os.replace(target + ".part", target)
+    version = (os.environ.get("CANVASHUB_CLOUDFLARED_VERSION") or DEFAULT_CLOUDFLARED_VERSION).strip()
+    expected_sha256 = (
+        os.environ.get("CANVASHUB_CLOUDFLARED_SHA256")
+        or (DEFAULT_CLOUDFLARED_SHA256 if version == DEFAULT_CLOUDFLARED_VERSION else "")
+    ).strip().lower()
+    if not expected_sha256:
+        raise RuntimeError(f"缺少 cloudflared {version} 的 SHA256 校验值")
+    url = f"https://github.com/cloudflare/cloudflared/releases/download/{version}/cloudflared-linux-amd64"
+    part = target + ".part"
+    print(f"[CanvasHub] Gradio 隧道不可用，正在下载 cloudflared {version} 备用隧道...", flush=True)
+    try:
+        subprocess.run(
+            ["curl", "-fsSL", url, "-o", part],
+            check=True,
+            timeout=90,
+        )
+        hasher = hashlib.sha256()
+        with open(part, "rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+        actual_sha256 = hasher.hexdigest().lower()
+        if actual_sha256 != expected_sha256:
+            raise RuntimeError(f"cloudflared SHA256 校验失败: expected={expected_sha256}, actual={actual_sha256}")
+        os.chmod(part, 0o755)
+        os.replace(part, target)
+    except BaseException:
+        try:
+            if os.path.exists(part):
+                os.unlink(part)
+        except OSError:
+            pass
+        raise
     return target
 
 def _drain_stream(stream):
@@ -797,40 +849,44 @@ def _start_cloudflared(local_host, local_port):
         text=True,
         bufsize=1,
     )
-    url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
-    cf_url = ""
-    lines = []
-    deadline = time.monotonic() + 35.0
-    while time.monotonic() < deadline:
-        if _cf_proc.poll() is not None:
-            break
-        line = _cf_proc.stdout.readline() if _cf_proc.stdout else ""
-        if not line:
-            time.sleep(0.1)
-            continue
-        clean = line.strip()
-        if clean:
-            lines.append(clean)
-        m = url_re.search(line)
-        if m:
-            cf_url = m.group(0)
-            break
-    if not cf_url:
-        raise RuntimeError("cloudflared 备用隧道启动失败: " + " | ".join(lines[-8:]))
-    if _cf_proc.stdout:
-        threading.Thread(target=_drain_stream, args=(_cf_proc.stdout,), daemon=True).start()
-    probe_deadline = time.monotonic() + 12.0
-    while time.monotonic() < probe_deadline and _cf_proc.poll() is None:
-        try:
-            req = urllib.request.Request(cf_url + "/minimax_api/status", method="GET")
-            with urllib.request.urlopen(req, timeout=4):
+    try:
+        url_re = re.compile(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com")
+        cf_url = ""
+        lines = []
+        deadline = time.monotonic() + 35.0
+        while time.monotonic() < deadline:
+            if _cf_proc.poll() is not None:
                 break
-        except urllib.error.HTTPError as err:
-            if err.code in (200, 401):
+            line = _cf_proc.stdout.readline() if _cf_proc.stdout else ""
+            if not line:
+                time.sleep(0.1)
+                continue
+            clean = line.strip()
+            if clean:
+                lines.append(clean)
+            m = url_re.search(line)
+            if m:
+                cf_url = m.group(0)
                 break
-        except Exception:
-            pass
-        time.sleep(1.0)
+        if not cf_url:
+            raise RuntimeError("cloudflared 备用隧道启动失败: " + " | ".join(lines[-8:]))
+        if _cf_proc.stdout:
+            threading.Thread(target=_drain_stream, args=(_cf_proc.stdout,), daemon=True).start()
+        probe_deadline = time.monotonic() + 12.0
+        while time.monotonic() < probe_deadline and _cf_proc.poll() is None:
+            try:
+                req = urllib.request.Request(cf_url + "/minimax_api/status", method="GET")
+                with urllib.request.urlopen(req, timeout=4):
+                    break
+            except urllib.error.HTTPError as err:
+                if err.code in (200, 401):
+                    break
+            except Exception:
+                pass
+            time.sleep(1.0)
+    except BaseException:
+        _cleanup_cf()
+        raise
     print(f"[CanvasHub] 已建立 Cloudflare 备用隧道: {cf_url}", flush=True)
     return cf_url
 
@@ -1278,7 +1334,10 @@ def upload_and_start_server(
 
     if on_log:
         on_log("正在配置云端环境与鉴权隧道（首次冷启动约 40~90 秒，含备用隧道）...")
-    code = _stage_password_and_build_code(contents, management_password, idle_timeout_minutes, _FULL_BOOT_SCRIPT)
+    def _prepare_boot() -> str:
+        return _stage_password_and_build_code(contents, management_password, idle_timeout_minutes, _FULL_BOOT_SCRIPT)
+
+    code = _prepare_boot()
     outputs = _execute_on_runtime(
         session_state,
         code,
@@ -1288,6 +1347,7 @@ def upload_and_start_server(
         on_output=on_log,
         on_kernel_started=on_kernel_started,
         on_session_started=on_session_started,
+        prepare_retry=_prepare_boot,
     )
     text, errors = _extract_outputs_text(outputs)
     match = _WAKE_URL_RE.search(text)
@@ -1363,7 +1423,10 @@ def recover_running_tunnel(
     contents = build_contents_client(session_state, proxies=proxies)
     _upload_with_retries(contents, Path(app_py_path), "content/app.py")
     _upload_with_retries(contents, Path(runtime_auth_path), "content/runtime_auth.py")
-    code = _stage_password_and_build_code(contents, active_password, idle_timeout_minutes, _HOT_RESTART_SCRIPT)
+    def _prepare_hot_restart() -> str:
+        return _stage_password_and_build_code(contents, active_password, idle_timeout_minutes, _HOT_RESTART_SCRIPT)
+
+    code = _prepare_hot_restart()
     restart_outputs = _execute_on_runtime(
         session_state,
         code,
@@ -1373,6 +1436,7 @@ def recover_running_tunnel(
         on_output=on_log,
         on_kernel_started=on_kernel_started,
         on_session_started=on_session_started,
+        prepare_retry=_prepare_hot_restart,
     )
     restart_text, errors = _extract_outputs_text(restart_outputs)
     wake_match = _WAKE_URL_RE.search(restart_text)

@@ -3,12 +3,41 @@ import asyncio
 import base64
 import importlib.util
 import io
+import logging
 import time
 from .errors import WebError
 from .accounts import apply_cookie_records, require_identity, discover_accounts
 from .store import cookie_records_from_jar
 from .images import download_generated_image
 from .download_diagnostics import DownloadDiagnostics
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_generation_error_details(phase, error):
+    """Extract only bounded integer/enum/class metadata from generation exceptions."""
+    details = {
+        'phase': phase if phase in ('prepare_inputs', 'generate_content', 'download_image') else 'generate_content',
+        'error_type': type(error).__name__,
+    }
+    api_error_code = getattr(error, 'api_error_code', None)
+    if type(api_error_code) is int and 0 <= api_error_code <= 99999:
+        details['api_error_code'] = api_error_code
+    http_status = getattr(error, 'http_status', None)
+    if http_status is None:
+        http_status = getattr(getattr(error, 'response', None), 'status_code', None)
+    if http_status is None:
+        http_status = getattr(error, 'status_code', None)
+    if type(http_status) is int and 100 <= http_status <= 599:
+        details['http_status'] = http_status
+    transport_code = getattr(error, 'transport_code', None)
+    if transport_code is None:
+        transport_code = getattr(error, 'code', None)
+    if type(transport_code) is int and 0 <= transport_code <= 999:
+        details['transport_code'] = transport_code
+    if getattr(error, 'image_tool_started', False) is True:
+        details['image_tool_started'] = True
+    return details
 
 
 
@@ -139,23 +168,32 @@ class GeminiWebUpstream:
         from .vendor.gemini_webapi.exceptions import AuthError, UsageLimitExceeded, TemporarilyBlocked
         from .vendor.gemini_webapi.types import GeneratedImage
         client = self.sessions[account_id]['client']
-        texts, files = [], []
-        parts = [part for content in request['contents'] for part in content['parts']]
-        for part in parts:
-            if 'text' in part:
-                texts.append(part['text'])
-            else:
-                image = io.BytesIO(base64.b64decode(part['inlineData']['data'], validate=True))
-                image.name = 'reference.' + {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}[part['inlineData']['mimeType']]
-                files.append(image)
-        image_config = request['generationConfig']['imageConfig']
-        ratio, size = image_config['aspectRatio'], image_config['imageSize']
-        prompt = (f'画幅：{ratio}；分辨率：{size}。\n\n' + '\n\n'.join(texts)
-                  + '\n\nGenerate an image. Return the original image.')
+        files = []
         trace = None
+        phase = 'prepare_inputs'
         try:
+            texts = []
+            parts = [part for content in request['contents'] for part in content['parts']]
+            for part in parts:
+                if 'text' in part:
+                    texts.append(part['text'])
+                else:
+                    image = io.BytesIO(base64.b64decode(part['inlineData']['data'], validate=True))
+                    image.name = 'reference.' + {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp'}[part['inlineData']['mimeType']]
+                    files.append(image)
+            image_config = request['generationConfig']['imageConfig']
+            ratio, size = image_config['aspectRatio'], image_config['imageSize']
+            prompt = (f'画幅：{ratio}；分辨率：{size}。\n\n' + '\n\n'.join(texts)
+                      + '\n\nGenerate an image. Return the original image.')
+            phase = 'generate_content'
             async with asyncio.timeout(self.settings.timeout):
-                output = await client.generate_content(prompt, files=files or None, pro_image=True, temporary=True)
+                output = await client.generate_content(
+                    prompt,
+                    files=files or None,
+                    pro_image=True,
+                    temporary=True,
+                    aspect_ratio=ratio,
+                )
                 images = [image for image in output.images if isinstance(image, GeneratedImage)]
                 if not images:
                     raise WebError('Gemini Web 未返回图片，未重新提交', 502, 'web_no_image',
@@ -164,6 +202,7 @@ class GeminiWebUpstream:
                     raise WebError('任务已取消，未重新提交', 499, 'cancelled')
                 trace = self.download_diagnostics.begin(account_id, images[0], ratio=ratio, size=size,
                     reference_count=len(files), image_count=len(images))
+                phase = 'download_image'
                 raw, mime, provenance = await download_generated_image(images[0], client.client, trace=trace)
                 return {'candidates': [{'content': {'role': 'model', 'parts': [{'inlineData': {
                     'mimeType': mime, 'data': base64.b64encode(raw).decode('ascii')
@@ -171,11 +210,41 @@ class GeminiWebUpstream:
         except WebError:
             raise
         except AuthError:
+            logger.warning('gemini web generate failed: phase=%s error_type=AuthError', phase)
             raise WebError('Web 登录态已失效，未重新提交', 401, 'web_auth_expired') from None
-        except (UsageLimitExceeded, TemporarilyBlocked):
-            raise WebError('Gemini Web 当前限额，账号已进入冷却；未重新提交', 429, 'web_quota_exhausted') from None
-        except Exception:
-            raise WebError('Gemini Web 连接中断或返回无效响应；执行状态未知，未重新提交', 502, 'web_execution_unknown') from None
+        except (UsageLimitExceeded, TemporarilyBlocked) as error:
+            details = _safe_generation_error_details(phase, error)
+            logger.warning('gemini web generate failed: %s', details)
+            raise WebError('Gemini Web 当前限额，账号已进入冷却；未重新提交', 429, 'web_quota_exhausted',
+                           details=details) from None
+        except Exception as error:
+            details = _safe_generation_error_details(phase, error)
+            logger.warning('gemini web generate failed: %s', details)
+            if details.get('api_error_code') == 1155:
+                if details.get('image_tool_started') and files:
+                    raise WebError(
+                        'Gemini Web 在图片生成阶段拒绝了该请求（错误码 1155）：可能因参考图触发网页端生图审核、代理 IP 风控或瞬时限流；建议更换参考图、切换线路或稍后重试（未重新提交）',
+                        429, 'web_upstream_rejected', details=details,
+                    ) from None
+                if details.get('image_tool_started'):
+                    raise WebError(
+                        'Gemini Web 在图片生成阶段拒绝了该请求（错误码 1155）：可能触发网页端生图安全策略、代理 IP 风控或瞬时限流；建议调整提示词、切换代理节点或稍后重试（未重新提交）',
+                        429, 'web_upstream_rejected', details=details,
+                    ) from None
+                raise WebError('Gemini Web 上游拒绝请求或触发频率限制（错误码 1155），账号已进入冷却；未重新提交',
+                               429, 'web_upstream_rejected', details=details) from None
+            if 'api_error_code' in details:
+                suffix = f"（错误码 {details['api_error_code']}）"
+            elif 'http_status' in details:
+                suffix = f"（HTTP {details['http_status']}）"
+            else:
+                suffix = f"（{details['phase']} / {details['error_type']}）"
+            raise WebError(
+                'Gemini Web 连接中断或返回无效响应；执行状态未知，未重新提交' + suffix,
+                502,
+                'web_execution_unknown',
+                details=details,
+            ) from None
         finally:
             if trace and not trace.finished:
                 trace.finish('interrupted')

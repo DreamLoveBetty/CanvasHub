@@ -3,12 +3,12 @@
  "pages": {
   "desktop.html": {
    "scripts/auth-api.js": {
-    "v": "20261122-b4-mobile1",
-    "sha256": "f8bf8cae1bd794187fae4040b2e7502ff72d8be39497e901218f9818faff77dc"
+    "v": "20261203-web-reauth1",
+    "sha256": "53a4310c5aad922c37fa69a2cb957e8cdc7a95420b893e5982add0d808b24d6a"
    },
    "scripts/desktop-api.js": {
-    "v": "20261128-mio-archive1",
-    "sha256": "ead258b70f639c79ddd57e79d1daf0ad9e70d0739668ce0cfe10a0cf5e409267"
+    "v": "20261203-multi-log1",
+    "sha256": "878c87818890eb2315fb09d8026e42dde50efcbfbf953f9549694a8f1fa779f1"
    },
    "scripts/desktop-asr-api.js": {
     "v": "20261111-asr1",
@@ -67,8 +67,8 @@
     "sha256": "0e9c9029525fd37fd786edea46fe4f31510f998de5e95475a24b8f10cc02c801"
    },
    "scripts/desktop-canvas-easycolab-h3.js": {
-    "v": "20261130-colab-triprism1",
-    "sha256": "9d45da35bf72dec0197b59f473d57501e38c78d7315fff918d9dc9fb04cc6ba2"
+    "v": "20261202-audit-fix1",
+    "sha256": "07f36288049049dddafddeca3a64cbd2aac0bfaf77ceed85e3b996de605946ca"
    },
    "scripts/desktop-canvas-generation-config.js": {
     "v": "20261106-comfy-switches1",
@@ -211,12 +211,12 @@
     "sha256": "3e4a1433649882ce667bc5ca821c32569571af888fb0301a9966f485d6dcd9c1"
    },
    "scripts/desktop-colab-api.js": {
-    "v": "20261129-colab-direct1",
-    "sha256": "362e93cf8e540f306bdee99cc39cde40c9454b157af8f7fad4728ba2dc4b15a0"
+    "v": "20261202-audit-fix1",
+    "sha256": "4c84db6c7ce5e309753ff8ecf1fc9e4fea5a2f6bbd3ef2a1b5a6ca06c6288ab5"
    },
    "scripts/desktop-colab-settings.js": {
-    "v": "20261130-colab-triprism1",
-    "sha256": "05972cbdc1c75382715d52bd06beb023221924ac4e5cdc9de4bb16d7cf44875e"
+    "v": "20261202-colab-copy1",
+    "sha256": "b176c9f5cfc25dad53425fdd978735509d5be08fe5510a176b244ce3ec905d55"
    },
    "scripts/desktop-color-bloom.js": {
     "v": "20261019-color-drag1",
@@ -243,8 +243,8 @@
     "sha256": "f7baaa94cc5b043214f7213d2bad0f6ac981a46a6c717a3888083f4f1df8488d"
    },
    "scripts/desktop-easycolab-h3-api.js": {
-    "v": "20261129-colab-models1",
-    "sha256": "e9fd6f485bae8da7587dc97bdb08d6ba0fe6c496c73e0a477231c22c33c8bfc4"
+    "v": "20261202-audit-fix1",
+    "sha256": "f9f684f67817b8dc088da18762015ec062ef27afe1cc0eee3b528b86a76e7c6c"
    },
    "scripts/desktop-easycolab-h3-model.js": {
     "v": "20261130-colab-triprism1",
@@ -263,8 +263,8 @@
     "sha256": "b5450065bb152bbc004ad244dda9202ade3492f4d2028eafa590005ee98bfb48"
    },
    "scripts/desktop-gallery-mio.js": {
-    "v": "20261128-mio-archive1",
-    "sha256": "d0204acefd5efafab692092dc5bd2cf290e5fc613d2b918c8d2844174dfb5400"
+    "v": "20261202-audit-fix2",
+    "sha256": "c1f2b813d5b59751e28c2798062c0b54496a50b7fa21854403678ecc1e8b5087"
    },
    "scripts/desktop-gallery-pinterest.js": {
     "v": "20261019-pinterest-switch1",
@@ -283,24 +283,24 @@
     "sha256": "727e37a85d8d2cb29f5879307ee16df024084f69e85604290e5fc7b57146acf5"
    },
    "scripts/desktop-google-pool.js": {
-    "v": "20261121-quota-row2",
-    "sha256": "704825e780af890ebbfdc53e05b77b56137d93027c04f58fe8cc5b293e2deba8"
+    "v": "20261203-web-reauth1",
+    "sha256": "8655cfbeb05e90b97ded9266c574ed73039e3c3be7322c63797ed747015153ce"
    },
    "scripts/desktop-google-web-controls.js": {
     "v": "20261024-google-web-2k-prompt1",
     "sha256": "b725f3da35115430af0439c38410cdca9b373f7064bd06fa0cfe0707b336be4f"
    },
    "scripts/desktop-google-web.js": {
-    "v": "20261112-chrome-keys1",
-    "sha256": "129eb55cf83ad4b7f07638d519c0338e70c260919d1e6f8e8ee240ffb2bc5678"
+    "v": "20261203-web-reauth1",
+    "sha256": "f0a610c01a41a81f715c72b3433074d251b3cfd0fe3c6b05c7212afae5b83f9d"
    },
    "scripts/desktop-history-results.js": {
     "v": "20261116-history-comfyvideo1",
     "sha256": "a23d96d2a8124ffbd56ad944983f96a6d169c967e36c78d4ef01e4ec9a843375"
    },
    "scripts/desktop-history.js": {
-    "v": "20261130-colab-h3perf1",
-    "sha256": "174fda822f45c88d84095c72e458788d776ab5bc928269e361bd8312604b67d9"
+    "v": "20261202-audit-fix1",
+    "sha256": "408e4e2f7307d95c4532f2302dfd877986af23a2b150253c62cacace581fb5ed"
    },
    "scripts/desktop-i18n.js": {
     "v": "20261122-b5-perf1",
@@ -483,8 +483,8 @@
     "sha256": "8a6ae84c4547a02ef53ffb3b4288719b1b9ed5188d7743c05e4258a065412e7a"
    },
    "scripts/desktop-results.js": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "8ac6b7805baa8e1706b49cc16df77eac317ead56388ab257a64240a42e5b82ed"
+    "v": "20261204-status-ui3",
+    "sha256": "5794753c7145d2d56c698392a5119405826b3f024db8dcb4e9700509668594c8"
    },
    "scripts/desktop-runner-slider.js": {
     "v": "20261123-slime-obsidian2",
@@ -503,8 +503,8 @@
     "sha256": "43e81dc5525b3de0c5613d1e35cf12222c76d74610a18f3f9eb899bac8922cf7"
    },
    "scripts/desktop-settings.js": {
-    "v": "20261130-colab-logs3",
-    "sha256": "b9e3d703a059aad138ba682da38a9d10ae0146a2dff46f2df50afa91ea1ce780"
+    "v": "20261203-web-reauth1",
+    "sha256": "b6f492bfc54e93a161652d5462bd507c5d605b82009cac456b6fcdf09c8d3d54"
    },
    "scripts/desktop-state-icon.js": {
     "v": "20261004-state-icons1",
@@ -518,9 +518,13 @@
     "v": "20261102-h3-removal1",
     "sha256": "bd1b1d97d55e14a34b73501aa705bd5ecae6f9f23840f5f2f49b644144267b6e"
    },
+   "scripts/desktop-task-status-store.js": {
+    "v": "20261203-multi-log1",
+    "sha256": "232790e5cf692619ff1ccecb91f8dff5fe83c94114b1dee125ad8a5770a1f831"
+   },
    "scripts/desktop-tasks.js": {
-    "v": "20260921-task-contract1",
-    "sha256": "cf0f411f2b31340ba1482de6fd3a8e495a288e9c3741be71a1abbd2b1a8b810c"
+    "v": "20261203-multi-log1",
+    "sha256": "0d67a3f120f1d5d30f854952a7d95a217b5dfa65e1886148bfa480551cece1f0"
    },
    "scripts/desktop-theme-ripple-snapshot.js": {
     "v": "20261128-perf1",
@@ -631,8 +635,8 @@
     "sha256": "9d80e40d92197602f3a310b7c06e8800ff0c120dc8ab28621ee6d08a8a04d8f8"
    },
    "styles/desktop-controls.css": {
-    "v": "20261126-local-ext1",
-    "sha256": "463b2f1125019221a73848aa92b6c4d435a8d4381339797be9d0f00d55a91b25"
+    "v": "20261203-gallery-fix1",
+    "sha256": "2c028818292786f6fd2ded7ae9168ce9336eece1dd2cf4caeb0751357f60912a"
    },
    "styles/desktop-creation-tools.css": {
     "v": "20261102-h3-removal1",
@@ -671,16 +675,16 @@
     "sha256": "28a1823c3d583477a862c8a2dc8fdc83c06d8ecb255c089cbc499d953a5aac7a"
    },
    "styles/desktop-google-web-geometry.css": {
-    "v": "20261112-cookie-field2",
-    "sha256": "0f4455cd975b774afb14d969d32a097c39d50d5dc542121adc8c5703a5e1591e"
+    "v": "20261203-web-reauth1",
+    "sha256": "3ff973d6896c3b5cad592c895562e69a944929cff200ce9fbdca2fe101151e21"
    },
    "styles/desktop-google-web.css": {
-    "v": "20261112-chrome-keys1",
-    "sha256": "043f2d20008eae5a6fd8fcee52ac6c088e89bb054e9e6697d5c8d12f5eb175aa"
+    "v": "20261203-web-reauth1",
+    "sha256": "71e360f29621ba67fa80b8d0b82770c1cba6b0c83236cf6c382cece20772026a"
    },
    "styles/desktop-graphite.css": {
-    "v": "20261127-kandinsky-sr1",
-    "sha256": "c4eea1dd9e1c985a381f70a86d93190a6b4a5176e827887957e85bab1c9d21ff"
+    "v": "20261204-status-ui2",
+    "sha256": "b5b99574f198387d3466605ce828a7686a84dc35d22c4197d1b3d95459b88b11"
    },
    "styles/desktop-image-group-geometry.css": {
     "v": "20261111-type-scale1",
@@ -715,8 +719,8 @@
     "sha256": "afbdf0f73d5fa9266381f5272c19437f710f839c68d914e940fa72cf4c3bf190"
    },
    "styles/desktop-liquid.css": {
-    "v": "20261128-perf1",
-    "sha256": "e4b20035b09ea38769aa12de02c9627f977bb95abcbcaf80d0758286a1919967"
+    "v": "20261204-status-ui1",
+    "sha256": "f8d1a60ef441bb3dd13a8f78686839d729585cdbd6d9362eab14f2316f183017"
    },
    "styles/desktop-lora.css": {
     "v": "20261128-gallery-italic1",
@@ -779,8 +783,8 @@
     "sha256": "d5116c6956b9518a921c993ab1db75f9c6febd56443361093909efacfdf49332"
    },
    "styles/desktop-settings-auth-geometry.css": {
-    "v": "20261123-b6-polish1",
-    "sha256": "09e5e470c2ab25c98f04eb40edcefd8082ff0b9ea9f5977c80928f4458af7059"
+    "v": "20261204-status-ui3",
+    "sha256": "b17c799c8cdb659e8e4f10361a58c312e9a2da41d296fb0546443a005e59bd78"
    },
    "styles/desktop-settings-auth.css": {
     "v": "20261123-b6-polish1",
@@ -791,12 +795,12 @@
     "sha256": "e8d0477697a792594607f84bc8ba43d71191b12db435f215c2af94153622a11b"
    },
    "styles/desktop-shell.css": {
-    "v": "20261128-plan-a-type1",
-    "sha256": "ad69421f6b7f9bd12c52640c4cb121e8b65521e1a3068f9cb8c6b1fd21f0875e"
+    "v": "20261204-status-ui1",
+    "sha256": "ca6f57d67c57c2b463dd9e5c5017bb94d96ebe9d67ad3bdf71c8faa930324c18"
    },
    "styles/desktop-tokens.css": {
-    "v": "20261128-perf1",
-    "sha256": "63c1285951f5137ad89caed2266fdfd7ede84df0334c5fde59fd5f3f062191e8"
+    "v": "20261204-status-ui1",
+    "sha256": "ec6b01533088d2c5485442b1d0f934ef7de94a8020288dbc3e6f433a41efb687"
    },
    "styles/desktop-video-control.css": {
     "v": "20261111-type-scale1",
@@ -825,8 +829,8 @@
   },
   "index.html": {
    "scripts/auth-api.js": {
-    "v": "20261122-b4-mobile1",
-    "sha256": "f8bf8cae1bd794187fae4040b2e7502ff72d8be39497e901218f9818faff77dc"
+    "v": "20261203-web-reauth1",
+    "sha256": "53a4310c5aad922c37fa69a2cb957e8cdc7a95420b893e5982add0d808b24d6a"
    },
    "scripts/bootstrap.js": {
     "v": "20261120-cinematic-only1",

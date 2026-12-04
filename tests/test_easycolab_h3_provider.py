@@ -154,7 +154,7 @@ class EasyColabH3ProviderTests(unittest.TestCase):
             client._resolve_media_url("/minimax_api/video/test.mp4"),
             "https://demo.gradio.live/minimax_api/video/test.mp4",
         )
-        with self.assertRaisesRegex(RuntimeError, "非当前 EasyColab"):
+        with self.assertRaisesRegex(RuntimeError, "非当前 Colab 云端"):
             client._resolve_media_url("https://evil.example/a.mp4")
 
     def test_config_masks_password_length_and_reads_local_session(self):
@@ -268,7 +268,7 @@ class EasyColabH3ProviderTests(unittest.TestCase):
         resp_502 = mock.Mock(status_code=502, ok=False, text="<html>Bad Gateway</html>")
         resp_502.json.side_effect = ValueError("not json")
         with mock.patch("backend.provider_easycolab_h3.requests.request", return_value=resp_502):
-            with self.assertRaisesRegex(RuntimeError, r"^EasyColab 返回了非 JSON 响应（HTTP 502）$"):
+            with self.assertRaisesRegex(RuntimeError, r"^Colab 云端返回了非 JSON 响应（HTTP 502）$"):
                 client.status()
 
     def test_service_prepare_submit_poll_archive_and_telegram(self):
@@ -1131,6 +1131,78 @@ class EasyColabH3ProviderTests(unittest.TestCase):
             logs2 = list(cat2["colab"]["logs"])
             self.assertEqual(len(logs2), 1)
             self.assertIn("528.0 MB/s", logs2[0])
+
+    def test_backend_user_facing_copy_uses_colab_cloud_without_easycolab(self):
+        import ast
+        from backend.services.easycolab_h3_generation import EasyColabH3Service
+
+        root = Path(__file__).resolve().parents[1]
+        targets = [
+            root / "backend" / "provider_easycolab_h3.py",
+            root / "backend" / "routes" / "easycolab_h3_routes.py",
+            root / "backend" / "services" / "easycolab_h3_generation.py",
+        ]
+        for file_path in targets:
+            tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+            docstring_nodes: set[int] = set()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+                    first = node.body[0]
+                    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                        docstring_nodes.add(id(first.value))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    if id(node) in docstring_nodes or node.value == "CanvasHub-EasyColab-H3/1.0":
+                        continue
+                    self.assertNotIn(
+                        "EasyColab",
+                        node.value,
+                        f"{file_path.name}:{getattr(node, 'lineno', '?')} still contains EasyColab in string literal: {node.value!r}",
+                    )
+
+        # Verify submit/run status text emits Colab 云端 messages rather than EasyColab.
+        recorded_statuses: list[str] = []
+        sent_captions: list[str] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            archive_dir = Path(tmp) / "archive"
+            tasks: dict[str, dict] = {
+                "easycolab_h3_copytest": {
+                    "task_id": "easycolab_h3_copytest",
+                    "status": "queued",
+                    "params": {"kind": "video", "model_id": "minimax_h3_triprism", "model_label": "TriPRISM", "telegram_enabled": True},
+                }
+            }
+
+            class _FakeClient:
+                def status(self, model_id=None, touch=False):
+                    return {"model_loaded": True, "loaded_model_ids": [model_id or "minimax_h3_triprism"], "selected_model_id": model_id or "minimax_h3_triprism"}
+
+                def generate(self, body):
+                    return {"job_id": "remote-1"}
+
+                def job_status(self, remote_id):
+                    return {"status": "completed", "completed_videos": [{"video_url": "/minimax_api/video/out.mp4", "seed": 1, "elapsed": 12.0}]}
+
+                def download_media(self, ref, max_bytes):
+                    return b"FAKE_MP4", "video/mp4", "https://demo.gradio.live/minimax_api/video/out.mp4"
+
+            svc = EasyColabH3Service(
+                get_config=lambda: {"effective_base_url": "https://demo.gradio.live", "effective_password": "pw"},
+                create_task=lambda *a, **kw: None,
+                get_task=lambda tid: dict(tasks[tid]),
+                get_all_tasks=lambda limit=5000: [],
+                update_task=lambda tid, st, **kw: tasks[tid].update({"status": st, **kw}),
+                update_task_status=lambda tid, st, progress_text="", **kw: recorded_statuses.append(progress_text),
+                update_task_fields=lambda tid, **kw: None,
+                daily_output_dir=lambda: archive_dir,
+                send_document=lambda p, caption="": sent_captions.append(caption),
+            )
+            svc._client = lambda cfg=None: _FakeClient()
+            svc.run("easycolab_h3_copytest", body={"model_id": "minimax_h3_triprism", "visual_prompt": "hi"})
+        self.assertIn("正在提交到 Colab 云端", recorded_statuses)
+        self.assertIn("正在下载并归档 Colab 云端原始结果", recorded_statuses)
+        self.assertTrue(all(not s.startswith("EasyColab") and "EasyColab" not in s for s in recorded_statuses))
+        self.assertEqual(sent_captions, ["Colab 云端 · TriPRISM"])
 
 
 if __name__ == "__main__":

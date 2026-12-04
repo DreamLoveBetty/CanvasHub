@@ -86,9 +86,15 @@ body.desk-app :where(
   outline-offset: 2px;
 }
 
-/* The node context search delegates its focus indication to the rounded
-   wrapper. Avoid drawing a second, square outline around the inner input. */
-body.desk-app .desk-node-context-menu__search > input:focus-visible {
+/* Search and filter boxes delegate their focus indication to the rounded
+   wrapper (:focus-within). Avoid drawing a second, square outline around the inner input. */
+body.desk-app :is(
+  .desk-node-context-menu__search,
+  .desk-gallery-search,
+  .desk-gallery-tag-filter,
+  .desk-prompt-library__search,
+  .desk-agent-task-search
+) > input:focus-visible {
   outline: none;
   outline-offset: 0;
 }

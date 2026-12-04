@@ -17,6 +17,7 @@ import requests
 import sys
 import time
 import hashlib
+import inspect
 import urllib.error
 import urllib.request
 import base64
@@ -24,7 +25,7 @@ import binascii
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Mapping
 
 from .app_config import (
     BASE_DIR,
@@ -478,6 +479,28 @@ def _choose_model(provider_id: str, requested_model: str | None) -> str:
     raise RuntimeError(models_payload.get("warning") or "没有可用的文本推理模型")
 
 
+def _env_with_overrides(overrides: dict[str, Any]) -> dict[str, str]:
+    merged = dict(os.environ)
+    for key, value in (overrides or {}).items():
+        if value in (None, ""):
+            merged.pop(str(key), None)
+        else:
+            merged[str(key)] = str(value)
+    return merged
+
+
+def _call_with_optional_env(func: Any, *args: Any, env: Mapping[str, str] | None = None, **kwargs: Any) -> Any:
+    if env is not None:
+        try:
+            sig = inspect.signature(func)
+            params = sig.parameters
+            if "env" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                kwargs["env"] = env
+        except (TypeError, ValueError):
+            pass
+    return func(*args, **kwargs)
+
+
 @contextmanager
 def _temporary_env(overrides: dict[str, Any]):
     previous = {key: os.environ.get(key) for key in overrides}
@@ -571,11 +594,17 @@ def _call_gpt_oauth(prompt: str, system: str, model: str, reasoning_effort: str)
     while len(modes) < max(1, GPT_OAUTH_RETRY_ATTEMPTS):
         modes.append(modes[0])
 
+    call_env = _env_with_overrides(env_overrides)
     last_error: Exception | None = None
     for index, mode in enumerate(modes[: max(1, GPT_OAUTH_RETRY_ATTEMPTS)], start=1):
         try:
-            with _temporary_env(env_overrides):
-                event = post_responses(request, timeout=DEFAULT_TIMEOUT_SECONDS, transport_mode=mode)
+            event = _call_with_optional_env(
+                post_responses,
+                request,
+                env=call_env,
+                timeout=DEFAULT_TIMEOUT_SECONDS,
+                transport_mode=mode,
+            )
             return str(extract_text(event) or "").strip()
         except Exception as exc:
             last_error = exc
@@ -623,11 +652,17 @@ def _call_gpt_oauth_image_json(prompt: str, system: str, images: list[str], mode
     while len(modes) < max(1, GPT_OAUTH_RETRY_ATTEMPTS):
         modes.append(modes[0])
 
+    call_env = _env_with_overrides(env_overrides)
     last_error: Exception | None = None
     for index, mode in enumerate(modes[: max(1, GPT_OAUTH_RETRY_ATTEMPTS)], start=1):
         try:
-            with _temporary_env(env_overrides):
-                event = post_responses(request, timeout=DEFAULT_TIMEOUT_SECONDS, transport_mode=mode)
+            event = _call_with_optional_env(
+                post_responses,
+                request,
+                env=call_env,
+                timeout=DEFAULT_TIMEOUT_SECONDS,
+                transport_mode=mode,
+            )
             return str(extract_text(event) or "").strip()
         except Exception as exc:
             last_error = exc
@@ -672,16 +707,17 @@ def _call_gpt_oauth_stream(prompt: str, system: str, model: str, reasoning_effor
     output_items_fallback: list[dict[str, Any]] = []
     emitted_delta = False
     event_index = 0
+    call_env = _env_with_overrides(env_overrides)
     try:
-        with _temporary_env(env_overrides):
-            auth = get_codex_auth()
-            response = requests.post(
-                f"{codex_api_base()}/responses",
-                headers=codex_headers(auth, stream=True),
-                json=request,
-                stream=True,
-                timeout=DEFAULT_TIMEOUT_SECONDS,
-            )
+        auth = _call_with_optional_env(get_codex_auth, env=call_env)
+        api_base = str(_call_with_optional_env(codex_api_base, env=call_env) or "").rstrip("/")
+        with requests.post(
+            f"{api_base}/responses",
+            headers=codex_headers(auth, stream=True),
+            json=request,
+            stream=True,
+            timeout=DEFAULT_TIMEOUT_SECONDS,
+        ) as response:
             if response.status_code >= 400:
                 raise CodexAPIError(f"HTTP {response.status_code}: {response.text[:2000]}", response.status_code)
             for event in iter_sse_events(response):

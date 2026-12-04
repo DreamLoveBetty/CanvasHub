@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from urllib.parse import urlparse
 from .errors import WebError
 from .identity import parse_identity
@@ -113,15 +114,22 @@ def expired_error(details):
     hint = HINTS.get(details.get('primary_reason'))
     if hint:
         message = message + '（' + hint + '）'
-    logger.info('gemini web discovery failed: %s', details)
+    logger.warning('gemini web discovery failed: %s', details)
     return WebError(message, 401, 'web_auth_expired', details={'discovery': details})
 
 
 
 def apply_cookie_records(session, records):
+    now = time.time()
     for item in records or []:
         if not isinstance(item, dict):
             continue
+        expiry = item.get('expires', item.get('expirationDate'))
+        try:
+            if expiry is not None and float(expiry) > 0 and float(expiry) < now:
+                continue
+        except (ValueError, TypeError):
+            pass
         name, value = item.get('name'), item.get('value')
         if not name or not isinstance(value, str) or not value:
             continue

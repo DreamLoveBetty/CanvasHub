@@ -1195,56 +1195,90 @@ body.desk-app[data-theme] .desk-status-stop:disabled {
 }
 
 /* Task feedback popover only; the settings help surface remains settings-owned. */
+@keyframes desk-status-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--desk-motion-distance-md)) scale(var(--desk-motion-scale-subtle));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes desk-status-tip-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
 body.desk-app[data-theme] #deskStatusTip {
   position: fixed;
   z-index: var(--desk-layer-tooltip);
   display: flex;
   flex-direction: column;
   width: min(280px, calc(100vw - 20px));
-  max-height: min(360px, calc(100vh - 72px));
-  padding: var(--desk-space-4);
+  max-height: min(400px, calc(100vh - 76px));
+  padding: 0;
   overflow: hidden;
   color: var(--desk-status-tip-ink);
   background: var(--desk-status-tip-background);
   border: 1px solid var(--desk-status-tip-border);
-  border-radius: 14px;
+  border-radius: 12px;
   box-shadow: var(--desk-status-tip-shadow);
   -webkit-backdrop-filter: blur(28px) saturate(1.24);
   backdrop-filter: blur(28px) saturate(1.24);
+  transform-origin: bottom right;
+  animation: desk-status-tip-in var(--desk-motion-duration-base) var(--desk-motion-ease-emphasized) both;
 }
 
 body.desk-app[data-theme] #deskStatusTip[hidden] {
   display: none;
 }
 
-/* Detailed domain reports need room for identity metadata and multiline logs.
-   At short viewport heights the whole panel scrolls instead of clipping the log. */
-body.desk-app[data-theme] #deskStatusTip[data-extended="true"] {
+/* Detailed single-task reports widen to 400px; multi-task switches to a 660px split monitor. */
+body.desk-app[data-theme] #deskStatusTip[data-extended="true"]:not([data-multi="true"]) {
   width: min(400px, calc(100vw - 20px));
-  max-height: min(560px, calc(100vh - 72px));
-  overflow-y: auto;
-}
-body.desk-app[data-theme] #deskStatusTip[data-extended="true"] .desk-status-tip__raw {
-  min-height: 120px;
-  max-height: 220px;
+  max-height: min(480px, calc(100vh - 76px));
 }
 
-body.desk-app[data-theme] #deskStatusTip::after {
-  position: absolute;
-  bottom: -6px;
-  left: 50%;
-  width: 12px;
-  height: 12px;
-  content: "";
-  background: var(--desk-status-tip-arrow-background);
-  border-right: 1px solid var(--desk-status-tip-border);
-  border-bottom: 1px solid var(--desk-status-tip-border);
-  box-shadow: var(--desk-status-tip-arrow-shadow);
-  transform: translateX(-50%) rotate(45deg);
+body.desk-app[data-theme] #deskStatusTip[data-multi="true"] {
+  width: min(660px, calc(100vw - 20px));
+  height: min(460px, calc(100vh - 76px));
+  max-height: min(460px, calc(100vh - 76px));
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-multi="true"][data-layout="compact"] {
+  height: auto;
+  max-height: min(540px, calc(100vh - 76px));
+}
+
+@media (max-height: 460px) {
+  body.desk-app[data-theme] #deskStatusTip {
+    overflow-y: auto;
+  }
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__head {
+  border-bottom-color: var(--desk-status-tip-divider);
 }
 
 body.desk-app[data-theme] #deskStatusTip .desk-status-tip__head strong {
   color: var(--desk-status-tip-title-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__count-pill {
+  color: var(--desk-status-tip-muted-ink);
+  background: var(--desk-status-tip-track-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-has-error="true"] .desk-status-tip__count-pill {
+  color: var(--desk-status-tip-error-ink);
+  background: var(--desk-status-tip-tone-error-surface);
 }
 
 /* Long task IDs must shrink, not push the close control outside the dock. */
@@ -1262,18 +1296,216 @@ body.desk-app[data-theme] #deskStatusTip .desk-status-tip__head button {
   width: var(--desk-control-height-xs);
   min-width: var(--desk-control-height-xs);
   height: var(--desk-control-height-xs);
+  color: var(--desk-status-tip-muted-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transition: var(--desk-motion-control-transition);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__head button:hover {
+  color: var(--desk-status-tip-title-ink);
+  background: var(--desk-status-tip-control-hover-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__head button:active {
+  transform: scale(0.95);
 }
 
 body.desk-app[data-theme] #deskStatusTip :is(
-  .desk-status-tip__head span,
+  .desk-status-tip__subtitle,
   .desk-status-tip__summary span,
-  .desk-status-tip__raw-head span,
+  .desk-status-tip__raw-head > span,
   .desk-status-tip__meta dt
 ) {
   color: var(--desk-status-tip-muted-ink);
 }
 
-body.desk-app[data-theme] #deskStatusTip :is(.desk-status-tip__head button, .desk-status-tip__raw-head button) {
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__tasks {
+  background: var(--desk-status-tip-sidebar-background);
+  border-color: var(--desk-status-tip-divider);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__filters {
+  background: var(--desk-status-tip-track-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__filters button {
+  color: var(--desk-status-tip-muted-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transition: var(--desk-motion-control-transition);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__filters button:hover:not(.is-active) {
+  color: var(--desk-status-tip-title-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__filters button.is-active {
+  color: var(--desk-status-tip-title-ink);
+  background: var(--desk-status-tip-thumb-background);
+  border-color: transparent;
+  box-shadow: var(--desk-status-tip-thumb-shadow);
+  font-weight: var(--desk-font-weight-semibold);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-list,
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw {
+  scrollbar-color: var(--desk-status-tip-divider) transparent;
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item {
+  color: var(--desk-status-tip-body-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transition: var(--desk-motion-control-transition);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item:hover:not(.is-selected) {
+  background: var(--desk-status-tip-row-hover-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item:active {
+  transform: scale(0.99);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item.is-selected {
+  background: var(--desk-status-tip-thumb-background);
+  border-color: var(--desk-status-tip-selected-ring);
+  box-shadow: var(--desk-status-tip-thumb-shadow);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-progress]::after {
+  background: var(--desk-status-tip-busy-ink);
+  opacity: 0.45;
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-title {
+  color: var(--desk-status-tip-title-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip :is(.desk-status-tip__task-badge, .desk-status-tip__task-summary, .desk-status-tip__task-empty) {
+  color: var(--desk-status-tip-muted-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="busy"] .desk-status-tip__task-dot {
+  background: var(--desk-status-tip-busy-ink);
+  animation: desk-status-tip-pulse 1.8s ease-in-out infinite;
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="error"] .desk-status-tip__task-dot {
+  background: var(--desk-status-error-dot);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="error"] .desk-status-tip__task-badge {
+  color: var(--desk-status-tip-error-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="busy"] .desk-status-tip__task-badge {
+  color: var(--desk-status-tip-busy-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item:is([data-category="success"], [data-category="info"], [data-category="canceled"]) .desk-status-tip__task-dot {
+  background: var(--desk-status-success-dot);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="warning"] .desk-status-tip__task-dot {
+  background: var(--desk-status-warning-dot);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__tasks-foot {
+  border-top-color: var(--desk-status-tip-divider);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__clear-btn {
+  color: var(--desk-status-tip-muted-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transition: var(--desk-motion-control-transition);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__clear-btn:hover {
+  color: var(--desk-status-tip-title-ink);
+  background: var(--desk-status-tip-row-hover-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__summary {
+  background: var(--desk-status-tip-card-background);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__summary-dot {
+  background: var(--desk-status-tip-muted-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__summary strong {
+  color: var(--desk-status-tip-title-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="success"] .desk-status-tip__summary {
+  background: var(--desk-status-tip-tone-success-surface);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="success"] .desk-status-tip__summary-dot {
+  background: var(--desk-status-success-dot);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="success"] .desk-status-tip__summary strong {
+  color: var(--desk-status-tip-success-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="busy"] .desk-status-tip__summary {
+  background: var(--desk-status-tip-tone-busy-surface);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="busy"] .desk-status-tip__summary-dot {
+  background: var(--desk-status-tip-busy-ink);
+  animation: desk-status-tip-pulse 1.8s ease-in-out infinite;
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="busy"] .desk-status-tip__summary strong {
+  color: var(--desk-status-tip-busy-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="warning"] .desk-status-tip__summary {
+  background: var(--desk-status-tip-tone-warning-surface);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="warning"] .desk-status-tip__summary-dot {
+  background: var(--desk-status-warning-dot);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="warning"] .desk-status-tip__summary strong {
+  color: var(--desk-status-warning-soft-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="error"] .desk-status-tip__summary {
+  background: var(--desk-status-tip-tone-error-surface);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="error"] .desk-status-tip__summary-dot {
+  background: var(--desk-status-error-dot);
+}
+
+body.desk-app[data-theme] #deskStatusTip[data-tone="error"] .desk-status-tip__summary strong {
+  color: var(--desk-status-tip-error-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta div {
+  background: transparent;
+  border-color: var(--desk-status-tip-divider);
+  box-shadow: none;
+}
+
+body.desk-app[data-theme] #deskStatusTip :is(.desk-status-tip__meta dd, .desk-status-tip__raw) {
+  color: var(--desk-status-tip-body-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw-head button {
   color: var(--desk-status-tip-control-ink);
   background: var(--desk-status-tip-control-background);
   border-color: var(--desk-status-tip-control-border);
@@ -1281,32 +1513,31 @@ body.desk-app[data-theme] #deskStatusTip :is(.desk-status-tip__head button, .des
   transition: var(--desk-motion-control-transition);
 }
 
-body.desk-app[data-theme] #deskStatusTip .desk-status-tip__summary {
-  background: var(--desk-status-tip-card-background);
-  border-color: var(--desk-status-tip-card-border);
-  box-shadow: var(--desk-status-tip-card-shadow);
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw-head button:hover {
+  color: var(--desk-status-tip-title-ink);
+  background: var(--desk-status-tip-control-hover-background);
 }
 
-body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta div {
-  background: var(--desk-status-tip-meta-background);
-  border-color: var(--desk-status-tip-meta-border);
-  box-shadow: var(--desk-status-tip-card-shadow);
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw-head button:active {
+  transform: scale(0.97);
 }
 
-body.desk-app[data-theme] #deskStatusTip :is(.desk-status-tip__meta dd, .desk-status-tip__raw) {
-  color: var(--desk-status-tip-body-ink);
-}
-
-body.desk-app[data-theme] #deskStatusTip .desk-status-tip__summary strong {
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw-head button.is-copied {
   color: var(--desk-status-tip-success-ink);
+  background: var(--desk-status-tip-tone-success-surface);
+  border-color: var(--desk-status-success-soft-border);
 }
 
-body.desk-app[data-theme] #deskStatusTip[data-tone="error"] .desk-status-tip__summary strong {
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw-head button.is-copy-error {
   color: var(--desk-status-tip-error-ink);
+  background: var(--desk-status-tip-tone-error-surface);
+  border-color: var(--desk-status-error-soft-border);
 }
 
-body.desk-app[data-theme] #deskStatusTip[data-tone="busy"] .desk-status-tip__summary strong {
-  color: var(--desk-status-tip-busy-ink);
+body.desk-app[data-theme] #deskStatusTip #deskStatusTipReauthBtn {
+  color: var(--desk-status-tip-error-ink);
+  background: var(--desk-status-tip-tone-error-surface);
+  border-color: transparent;
 }
 
 body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw {
@@ -1314,8 +1545,22 @@ body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw {
   border-color: var(--desk-status-tip-raw-border);
 }
 
+body.desk-app[data-theme] #deskStatusTip :is(
+  .desk-status-tip__head button,
+  .desk-status-tip__filters button,
+  .desk-status-tip__clear-btn,
+  .desk-status-tip__task-item,
+  .desk-status-tip__raw-head button
+):focus-visible {
+  outline: 2px solid var(--desk-color-focus-border);
+  outline-offset: 1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  body.desk-app[data-theme] .desk-release__panel {
+  body.desk-app[data-theme] .desk-release__panel,
+  body.desk-app[data-theme] #deskStatusTip,
+  body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="busy"] .desk-status-tip__task-dot,
+  body.desk-app[data-theme] #deskStatusTip[data-tone="busy"] .desk-status-tip__summary-dot {
     animation: none;
   }
 }

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as futures_wait
 from datetime import datetime, timezone
 import json
 import os
@@ -139,6 +139,19 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
     os.replace(tmp, path)
 
 
+def _sanitize_external_url(raw_url: Any) -> str:
+    text = str(raw_url or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urllib.parse.urlparse(text)
+    except Exception:
+        return ""
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return ""
+    return text
+
+
 def _validate_manifest_payload(payload: Any) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("manifest.json 格式无效：根节点必须是对象")
@@ -151,6 +164,8 @@ def _validate_manifest_payload(payload: Any) -> dict[str, Any]:
             continue
         vol = dict(raw_vol)
         vol["sheet"] = _validate_rel_asset_path(vol.get("sheet", ""))
+        if "url" in vol:
+            vol["url"] = _sanitize_external_url(vol.get("url"))
         cleaned_items: list[dict[str, Any]] = []
         for raw_item in vol.get("items") or []:
             if not isinstance(raw_item, dict):
@@ -162,6 +177,7 @@ def _validate_manifest_payload(payload: Any) -> dict[str, Any]:
         vol["count"] = int(vol.get("count") or len(cleaned_items))
         cleaned_volumes.append(vol)
     result = dict(payload)
+    result["source_url"] = _sanitize_external_url(result.get("source_url"))
     result["volumes"] = cleaned_volumes
     if not isinstance(result.get("tagdict"), dict):
         result["tagdict"] = {}
@@ -294,6 +310,7 @@ def get_mio_archive_library() -> dict[str, Any]:
         if not isinstance(raw_vol, dict):
             continue
         vol = dict(raw_vol)
+        vol["url"] = _sanitize_external_url(vol.get("url"))
         sheet_rel = str(vol.get("sheet") or "")
         sheet_cached, sheet_url, sheet_thumb = _inspect_rel(sheet_rel)
         vol["sheet_cached"] = sheet_cached
@@ -332,7 +349,7 @@ def get_mio_archive_library() -> dict[str, Any]:
         "repo_url": DEFAULT_MIO_REPO_URL,
         "raw_base": mio_raw_base(),
         "source": str(manifest.get("source") or ""),
-        "source_url": str(manifest.get("source_url") or ""),
+        "source_url": _sanitize_external_url(manifest.get("source_url")),
         "generated": str(manifest.get("generated") or ""),
         "synced_at": str(manifest.get("synced_at") or ""),
         "prefix": str(manifest.get("prefix") or ""),
@@ -409,14 +426,30 @@ def _update_run(run_id: str, **fields: Any) -> dict[str, Any]:
         return dict(run)
 
 
-def _download_single_asset(raw_base: str, root: Path, rel_path: str, *, force: bool) -> str:
+def _download_single_asset(
+    raw_base: str,
+    root: Path,
+    rel_path: str,
+    *,
+    force: bool,
+    cancel_event: threading.Event | None = None,
+) -> str:
+    if cancel_event is not None and cancel_event.is_set():
+        return "cancelled"
     dest = _safe_asset_file(root, rel_path)
     if not force and _is_valid_image_file(dest):
         return "skipped"
     url = f"{raw_base}/{urllib.parse.quote(rel_path, safe='/')}"
     resp = requests.get(url, timeout=HTTP_TIMEOUT)
-    resp.raise_for_status()
-    data = resp.content
+    try:
+        resp.raise_for_status()
+        data = resp.content
+    finally:
+        close_fn = getattr(resp, "close", None)
+        if callable(close_fn):
+            close_fn()
+    if cancel_event is not None and cancel_event.is_set():
+        return "cancelled"
     if len(data) > MAX_IMAGE_BYTES:
         raise ValueError(f"图片文件过大: {rel_path} ({len(data)} bytes)")
     if not _is_valid_image_bytes(data):
@@ -486,39 +519,54 @@ def _run_sync_worker(run_id: str, *, force: bool, cancel_event: threading.Event)
         processed = skipped
 
         if to_download:
-            with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
-                pending = {}
+            pool = ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS)
+            pending = {}
+            try:
                 for rel in to_download:
                     if cancel_event.is_set():
                         break
-                    fut = pool.submit(_download_single_asset, raw_base, root, rel, force=force)
+                    fut = pool.submit(_download_single_asset, raw_base, root, rel, force=force, cancel_event=cancel_event)
                     pending[fut] = rel
 
-                for fut in as_completed(pending):
+                while pending:
                     if cancel_event.is_set():
                         for other in pending:
                             other.cancel()
                         break
-                    rel = pending[fut]
-                    try:
-                        outcome = fut.result()
-                        if outcome == "downloaded":
-                            downloaded += 1
-                        else:
-                            skipped += 1
-                    except Exception:
-                        error_count += 1
-                    processed += 1
-                    pct = min(99, max(10, int(processed * 100 / max(1, total_images))))
-                    _update_run(
-                        run_id,
-                        processed_images=processed,
-                        downloaded_images=downloaded,
-                        skipped_images=skipped,
-                        error_count=error_count,
-                        progress_percent=pct,
-                        message=f"正在下载图集素材 ({processed}/{total_images})...",
-                    )
+                    done, _ = futures_wait(list(pending.keys()), timeout=0.1, return_when=FIRST_COMPLETED)
+                    if not done:
+                        continue
+                    for fut in done:
+                        pending.pop(fut, None)
+                        if cancel_event.is_set():
+                            continue
+                        try:
+                            outcome = fut.result()
+                            if outcome == "cancelled":
+                                continue
+                            if outcome == "downloaded":
+                                downloaded += 1
+                            else:
+                                skipped += 1
+                        except Exception:
+                            error_count += 1
+                        processed += 1
+                        pct = min(99, max(10, int(processed * 100 / max(1, total_images))))
+                        _update_run(
+                            run_id,
+                            processed_images=processed,
+                            downloaded_images=downloaded,
+                            skipped_images=skipped,
+                            error_count=error_count,
+                            progress_percent=pct,
+                            message=f"正在下载图集素材 ({processed}/{total_images})...",
+                        )
+                    if cancel_event.is_set():
+                        for other in pending:
+                            other.cancel()
+                        break
+            finally:
+                pool.shutdown(wait=not cancel_event.is_set(), cancel_futures=True)
 
         if cancel_event.is_set():
             _update_run(

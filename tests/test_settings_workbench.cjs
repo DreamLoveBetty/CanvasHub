@@ -187,7 +187,7 @@ test('Gemini Web sits in a settings card and its cookie box is a settings field'
   assert.match(web, /<textarea class="desk-settings-textarea" rows="4" data-google-web-cookies/);
   assert.match(web, /isEnabled:\(\)=>!!status\?\.enabled/);
   // Its button rows are settings action rows, so they take the same key paint as Google OAuth.
-  assert.equal(web.match(/desk-settings-form__actions/g).length, 5, 'every Gemini Web button row, Chrome import included, is a settings action row');
+  assert.equal(web.match(/desk-settings-form__actions/g).length, 7, 'every Gemini Web button row, Chrome import and recovery guide included, is a settings action row');
   assert.match(web, /<input type="text" class="desk-input" maxlength="120" data-google-web-label/);
   assert.doesNotMatch(read('frontend/styles/desktop-google-web.css'), /desk-google-web (input|textarea|button)/, 'settings rules own Gemini Web fields and keys');
   // Dark settings fields take the field tokens, so graphite's mapping applies in dark too.

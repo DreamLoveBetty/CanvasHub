@@ -5,6 +5,18 @@ Preserve existing operation order, payloads and failure semantics.
 """
 from __future__ import annotations
 
+import hmac
+
+MAX_LOGIN_BODY_BYTES = 16 * 1024
+
+
+def _request_is_https(handler) -> bool:
+    proto = str(handler.headers.get('X-Forwarded-Proto') or '').split(',', 1)[0].strip().lower()
+    if proto == 'https':
+        return True
+    ssl = str(handler.headers.get('X-Forwarded-Ssl') or '').strip().lower()
+    return ssl in {'on', '1', 'true'}
+
 
 def _get_cookie_value(handler, name, *, SimpleCookie):
     raw = handler.headers.get('Cookie', '')
@@ -101,15 +113,29 @@ def handle_login(
         return
 
     try:
-        content_length = int(handler.headers.get('Content-Length', 0))
+        content_length = int(handler.headers.get('Content-Length', 0) or 0)
+    except (TypeError, ValueError):
+        handler.send_json({"ok": False, "error": "请求体格式错误"}, 400)
+        return
+    if content_length < 0:
+        handler.send_json({"ok": False, "error": "请求体格式错误"}, 400)
+        return
+    if content_length > MAX_LOGIN_BODY_BYTES:
+        handler.send_json({"ok": False, "error": "请求体过大"}, 413)
+        return
+
+    try:
         body = handler.rfile.read(content_length)
         data = json.loads(body or b'{}')
+        if not isinstance(data, dict):
+            raise ValueError("登录请求体必须是 JSON 对象")
     except Exception:
         handler.send_json({"ok": False, "error": "请求体格式错误"}, 400)
         return
 
     password = str(data.get('password') or data.get('apiKey') or '').strip()
-    if password != AUTH_PASSWORD:
+    expected = str(AUTH_PASSWORD or '')
+    if not hmac.compare_digest(password.encode('utf-8'), expected.encode('utf-8')):
         locked, retry_after = _record_login_failure(client_ip)
         if locked:
             handler.send_json(_login_locked_payload(retry_after), 429)
@@ -126,6 +152,8 @@ def handle_login(
         "HttpOnly",
         "SameSite=Lax",
     ]
+    if _request_is_https(handler):
+        cookie_parts.append("Secure")
     handler.send_json({
         "ok": True,
         "auth_enabled": True,
@@ -212,6 +240,8 @@ def _send_auth_success_cookie(
         "HttpOnly",
         "SameSite=Lax",
     ]
+    if _request_is_https(handler):
+        cookie_parts.append("Secure")
     handler.send_json({
         "ok": True,
         "auth_enabled": True,

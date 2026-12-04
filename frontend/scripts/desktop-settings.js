@@ -8,6 +8,7 @@
   let lastComfyWorkflows = null;
   let lastComfyHealth = null;
   let activeComfyWorkflowId = '';
+  let refreshSeq = 0;
   let krea2Tools = null;
   let qwen21Tools = null;
   let mossTools = null;
@@ -176,6 +177,7 @@
         ['配置方式', [
           'nano banana API Key / URL 用于 Google 或 Gemini 图像生成兼容请求。',
           'Gpt-image-2 API Key / URL / 路径用于模型节点选择“第三方 API”线路时的图像生成或编辑。',
+          'Colab 算力支持设置闲置自动释放分钟数（0 为禁用）、算力紧张时自动循环抢卡，以及多账号并发竞速抢卡（首个分配成功后自动取消其余）。',
           '密钥输入框为空表示不修改旧值，右侧清除按钮会立即删除已保存密钥。'
         ]],
         ['对应模块', [
@@ -442,6 +444,7 @@
 
   function renderInput(label, field, value, options = {}) {
     const type = options.type || 'text';
+    const labelTitle = options.title ? ` title="${escapeHtml(options.title)}"` : '';
     const attrs = [
       `class="desk-input"`,
       `type="${escapeHtml(type)}"`,
@@ -454,7 +457,7 @@
       type === 'password' ? 'autocomplete="new-password"' : ''
     ].filter(Boolean).join(' ');
     return `
-      <label>
+      <label${labelTitle}>
         <span>${escapeHtml(label)}</span>
         <input ${attrs} value="${type === 'password' ? '' : escapeHtml(value ?? '')}">
       </label>
@@ -501,9 +504,10 @@
     `;
   }
 
-  function renderCheckbox(label, field, checked, { action = '' } = {}) {
+  function renderCheckbox(label, field, checked, { action = '', title = '' } = {}) {
+    const labelTitle = title ? ` title="${escapeHtml(title)}"` : '';
     const row = `
-      <label>
+      <label${labelTitle}>
         <span>${escapeHtml(label)}</span>
         <input type="checkbox" data-system-setting-field="${escapeHtml(field)}"${checked ? ' checked' : ''}>
       </label>
@@ -931,34 +935,35 @@
           <span>默认算力机型</span>
           <select class="desk-select" data-system-setting-field="colab.default_gpu">${gpuOptions}</select>
         </label>
-        ${renderInput('闲置自动释放（分钟，0 为禁用）', 'colab.idle_timeout_minutes', colabConfig.idle_timeout_minutes ?? 20, { type: 'number', min: 0, max: 720, step: 5 })}
-        ${renderCheckbox('算力紧张时自动循环抢卡直到成功', 'colab.persistent_wake', colabConfig.persistent_wake !== false)}
-        ${renderCheckbox('多账号并发竞速抢卡（首个分配成功后自动取消其余）', 'colab.race_accounts', Boolean(colabConfig.race_accounts))}
-        ${renderInput('自定义云端服务端目录', 'colab.server_bundle_dir', colabConfig.server_bundle_dir || '', { placeholder: '可选，留空自动使用已校验固定版本 app.py + runtime_auth.py' })}
+        ${renderInput('闲置释放 (分)', 'colab.idle_timeout_minutes', colabConfig.idle_timeout_minutes ?? 20, { type: 'number', min: 0, max: 720, step: 5, title: '闲置超过该分钟数后自动释放 GPU，填 0 为禁用' })}
+        ${renderCheckbox('自动循环抢卡', 'colab.persistent_wake', colabConfig.persistent_wake !== false, { title: '算力紧张时自动循环抢卡，直到成功分配 GPU' })}
+        ${renderCheckbox('多账号抢卡', 'colab.race_accounts', Boolean(colabConfig.race_accounts), { title: '多账号并发竞速抢卡，首个分配成功后自动取消其余' })}
+        ${renderInput('云端服务目录', 'colab.server_bundle_dir', colabConfig.server_bundle_dir || '', { placeholder: '可选，留空使用默认内置版本', title: '自定义云端服务端目录；留空自动使用已校验固定版本 app.py + runtime_auth.py' })}
         ${renderSystemSaveButton('third-party-colab', '保存 Colab 偏好')}
       </div>
     `;
     const easycolabReady = Boolean(easycolabConfig.managed_connected || easycolabConfig.effective_base_url || easycolabConfig.base_url);
     const easycolabFormHtml = `
       <div class="desk-settings-form" data-system-settings-card="third-party-easycolab">
-        <p class="desk-settings-form__hint">外部兼容模式（可选）：如仍在使用独立 EasyColab 桌面端或外部 Gradio 隧道，可在此固定地址与管理密码。</p>
-        ${renderInput('EasyColab 服务地址', 'easycolab.base_url', easycolabConfig.base_url || '', {
-          placeholder: easycolabConfig.session_detected ? `已检测到本机会话：${easycolabConfig.effective_base_url}` : 'https://xxxx.gradio.live'
+        <p class="desk-settings-form__hint">可选：固定外部 EasyColab 或 Gradio 隧道地址与密码。</p>
+        ${renderInput('外部服务地址', 'easycolab.base_url', easycolabConfig.base_url || '', {
+          placeholder: easycolabConfig.session_detected ? `已检测到本机会话：${easycolabConfig.effective_base_url}` : 'https://xxxx.gradio.live',
+          title: 'EasyColab 或外部 Gradio 隧道服务地址'
         })}
-        ${renderSecretInput('EasyColab 管理密码', 'easycolab.password', easycolabConfig.password_configured, {
+        ${renderSecretInput('管理密码', 'easycolab.password', easycolabConfig.password_configured, {
           length: easycolabConfig.password_length,
           placeholder: easycolabConfig.password_configured ? '留空则不修改' : '填写 EasyColab Basic Auth 密码（可选）'
         })}
-        ${renderCheckbox('地址留空时自动读取本机 EasyColab 会话', 'easycolab.use_local_session', easycolabConfig.use_local_session !== false)}
-        ${renderCheckbox('提交任务时若模型未加载则自动加载到显存', 'easycolab.auto_load_model', easycolabConfig.auto_load_model !== false)}
-        ${renderInput('任务等待上限（秒）', 'easycolab.task_timeout_seconds', easycolabConfig.task_timeout_seconds || 3600, { type: 'number', min: 60, max: 7200, step: 60 })}
-        ${renderSystemSaveButton('third-party-easycolab', '保存外部兼容连接', renderSecretClear('EasyColab 管理密码', 'easycolab.password', easycolabConfig.password_configured))}
+        ${renderCheckbox('读取本机会话', 'easycolab.use_local_session', easycolabConfig.use_local_session !== false, { title: '地址留空时自动读取本机 EasyColab 会话' })}
+        ${renderCheckbox('自动加载显存', 'easycolab.auto_load_model', easycolabConfig.auto_load_model !== false, { title: '提交任务时若模型未加载则自动加载到显存' })}
+        ${renderInput('等待上限 (秒)', 'easycolab.task_timeout_seconds', easycolabConfig.task_timeout_seconds || 3600, { type: 'number', min: 60, max: 7200, step: 60, title: '单次任务最长等待秒数' })}
+        ${renderSystemSaveButton('third-party-easycolab', '保存外部兼容连接', renderSecretClear('管理密码', 'easycolab.password', easycolabConfig.password_configured))}
       </div>
     `;
     const colabCard = colabSettings
       ? colabSettings.render(colabPrefHtml, easycolabFormHtml, easycolabConfig)
       : renderCard('EasyColab MiniMax H3', [easycolabFormHtml], easycolabReady, {
-          actions: renderSecretClear('EasyColab 管理密码', 'easycolab.password', easycolabConfig.password_configured)
+          actions: renderSecretClear('管理密码', 'easycolab.password', easycolabConfig.password_configured)
         });
     return nanoCard + gptImageCard + cyimgCard + colabCard;
   }
@@ -2058,6 +2063,7 @@
     if (!window.DesktopApi?.getSystemDiagnostics) {
       throw new Error('诊断 API 未加载');
     }
+    const seq = ++refreshSeq;
     renderLoading();
     const [data, systemSettings, promptConfig, gptModels, comfyWorkflows] = await Promise.all([
       window.DesktopApi.getSystemDiagnostics(),
@@ -2066,6 +2072,7 @@
       window.DesktopApi.getGptModels ? window.DesktopApi.getGptModels().catch(error => ({ ok: false, error: error.message })) : Promise.resolve(null),
       window.DesktopApi.getComfyWorkflows ? window.DesktopApi.getComfyWorkflows(true).catch(error => ({ ok: false, error: error.message })) : Promise.resolve(null)
     ]);
+    if (seq !== refreshSeq) return lastDiagnostics;
     lastDiagnostics = data;
     lastSystemSettings = systemSettings?.ok ? systemSettings : null;
     lastPromptConfig = promptConfig?.ok ? promptConfig : null;
@@ -2895,9 +2902,71 @@
     return true;
   }
 
-  async function open() {
+  function deactivateModelTools() {
+    krea2Tools?.deactivate?.();
+    qwen21Tools?.deactivate?.();
+    mossTools?.deactivate?.();
+    asrTools?.deactivate?.();
+    videoUnderstandTools?.deactivate?.();
+    kandinskySrTools?.deactivate?.();
+    extensionModelTools.forEach(tool => tool.deactivate?.());
+    loraSettings?.deactivate?.();
+  }
+
+  function activateModelTools({ swallowErrors = false } = {}) {
+    if (swallowErrors) {
+      loraSettings?.activate?.()?.catch?.(error => showSettingsFeedback(error, 'LoRA 连接设置读取失败'));
+      krea2Tools?.activate?.()?.catch?.(error => showSettingsFeedback(error, '模型工具状态读取失败'));
+      qwen21Tools?.activate?.()?.catch?.(error => showSettingsFeedback(error, 'Qwen 模型工具状态读取失败'));
+      mossTools?.activate?.()?.catch?.(error => showSettingsFeedback(error, 'MOSS 状态读取失败'));
+      asrTools?.activate?.()?.catch?.(error => showSettingsFeedback(error, '语音识别状态读取失败'));
+      videoUnderstandTools?.activate?.()?.catch?.(error => showSettingsFeedback(error, '视频理解状态读取失败'));
+      kandinskySrTools?.activate?.()?.catch?.(error => showSettingsFeedback(error, 'Kandinsky SR 状态读取失败'));
+      extensionModelTools.forEach(tool => {
+        tool.activate?.()?.catch?.(error => showSettingsFeedback(error, `${tool.label || '扩展工具'}状态读取失败`));
+      });
+      return Promise.resolve();
+    }
+    return Promise.all([
+      krea2Tools?.activate?.(),
+      qwen21Tools?.activate?.(),
+      mossTools?.activate?.(),
+      asrTools?.activate?.(),
+      videoUnderstandTools?.activate?.(),
+      kandinskySrTools?.activate?.(),
+      loraSettings?.activate?.(),
+      ...extensionModelTools.map(tool => tool.activate?.())
+    ]);
+  }
+
+  async function activateTabControllers({ swallowErrors = false } = {}) {
+    if (activeTab === 'model-tools') {
+      await activateModelTools({ swallowErrors });
+    }
+    if (activeTab === 'third-party') {
+      void colabSettings?.refresh?.(false);
+    }
+    if (activeTab === 'chatgpt-pool' && googlePoolSettings.isGoogle()) {
+      void googlePoolSettings.refresh();
+    } else if (activeTab === 'chatgpt-pool') {
+      const pending = loadChatgptPoolAccounts();
+      if (swallowErrors) pending.catch(error => showSettingsFeedback(error, '账号池列表读取失败'));
+      else void pending.catch(error => showSettingsFeedback(error, '账号池列表读取失败'));
+    }
+  }
+
+  async function openWithOptions({ tab = '', subTab = '' } = {}) {
     if (window.DesktopPromptLibrary?.close?.() === false) return false;
     if (window.DesktopHistory?.closeGallery?.() === false || (window.DesktopHistory?.closeGallery && document.getElementById('deskGalleryPanel')?.classList.contains('is-open'))) return false;
+    if (tab) {
+      activeTab = tab === 'browser' ? 'status' : tab;
+      if (activeTab === 'model-tools' && subTab && MODEL_TOOLS_TABS.some(item => item.id === subTab)) {
+        modelToolsTab = subTab;
+      }
+      if (activeTab === 'chatgpt-pool' && ['gpt', 'google', 'web'].includes(subTab)) {
+        googlePoolSettings.selectProvider?.(subTab, { render: false, refresh: false });
+      }
+    }
     els.deskSettingsPanel?.classList.add('is-open');
     els.deskSettingsPanel?.setAttribute('aria-hidden', 'false');
     document.body.classList.add('desk-settings-open');
@@ -2917,8 +2986,7 @@
       } else {
         renderDiagnostics(lastDiagnostics);
       }
-      if (activeTab === 'model-tools') await Promise.all([krea2Tools?.activate?.(),qwen21Tools?.activate?.(),mossTools?.activate?.(),asrTools?.activate?.(),videoUnderstandTools?.activate?.(),kandinskySrTools?.activate?.(),loraSettings?.activate?.(), ...extensionModelTools.map(tool => tool.activate?.())]);
-      if (activeTab === 'third-party') void colabSettings?.refresh?.(false);
+      await activateTabControllers({ swallowErrors: false });
     } catch (error) {
       if (els.deskSettingsSummary) {
         els.deskSettingsSummary.innerHTML = '<span class="desk-settings__status is-warn">诊断读取失败</span>';
@@ -2931,6 +2999,10 @@
       throw error;
     }
     return true;
+  }
+
+  async function open() {
+    return openWithOptions();
   }
 
   function close() {
@@ -2948,14 +3020,7 @@
     settingsSearch?.close();
     progressPreview?.release();
     themeSpeedSlider?.release();
-    krea2Tools?.deactivate?.();
-    qwen21Tools?.deactivate?.();
-    mossTools?.deactivate?.();
-    asrTools?.deactivate?.();
-    videoUnderstandTools?.deactivate?.();
-    kandinskySrTools?.deactivate?.();
-    extensionModelTools.forEach(tool => tool.deactivate?.());
-    loraSettings?.deactivate?.();
+    deactivateModelTools();
     colabSettings?.stopPolling?.();
     closeSettingsInfoTip();
     return true;
@@ -2983,27 +3048,8 @@
     updateTabs();
     if (lastDiagnostics) renderDiagnostics(lastDiagnostics);
     if (previousTab === 'third-party' && activeTab !== 'third-party') colabSettings?.stopPolling?.();
-    if (previousTab === 'model-tools' && activeTab !== 'model-tools') {krea2Tools?.deactivate?.();qwen21Tools?.deactivate?.();mossTools?.deactivate?.();asrTools?.deactivate?.();videoUnderstandTools?.deactivate?.();kandinskySrTools?.deactivate?.();extensionModelTools.forEach(tool => tool.deactivate?.());loraSettings?.deactivate?.();}
-    if (activeTab === 'model-tools') {
-      loraSettings?.activate?.().catch(error => showSettingsFeedback(error, 'LoRA 连接设置读取失败'));
-      krea2Tools?.activate?.().catch(error => showSettingsFeedback(error, '模型工具状态读取失败'));
-      qwen21Tools?.activate?.().catch(error => showSettingsFeedback(error, 'Qwen 模型工具状态读取失败'));
-      mossTools?.activate?.().catch(error => showSettingsFeedback(error, 'MOSS 状态读取失败'));
-      asrTools?.activate?.().catch(error => showSettingsFeedback(error, '语音识别状态读取失败'));
-      videoUnderstandTools?.activate?.().catch(error => showSettingsFeedback(error, '视频理解状态读取失败'));
-      kandinskySrTools?.activate?.().catch(error => showSettingsFeedback(error, 'Kandinsky SR 状态读取失败'));
-      extensionModelTools.forEach(tool => {
-        tool.activate?.()?.catch?.(error => showSettingsFeedback(error, `${tool.label || '扩展工具'}状态读取失败`));
-      });
-    }
-    if (activeTab === 'third-party') {
-      void colabSettings?.refresh?.(false);
-    }
-    if (activeTab === 'chatgpt-pool' && googlePoolSettings.isGoogle()) {
-      void googlePoolSettings.refresh();
-    } else if (activeTab === 'chatgpt-pool') {
-      loadChatgptPoolAccounts().catch(error => showSettingsFeedback(error, '账号池列表读取失败'));
-    }
+    if (previousTab === 'model-tools' && activeTab !== 'model-tools') deactivateModelTools();
+    void activateTabControllers({ swallowErrors: true });
   }
 
   // ---- Search: index every category's cards from the data already loaded --------------
@@ -3667,12 +3713,20 @@
     applySystemSettingsSaveResult,
     copyModelToolsDirectoryPath,
     open,
-    openTab: (tab, subTab) => open().then(() => {
-      if (tab === 'model-tools' && subTab && MODEL_TOOLS_TABS.some(item => item.id === subTab)) {
-        modelToolsTab = subTab;
+    openTab: async (tab, subTab) => {
+      if (els.deskSettingsPanel?.classList.contains('is-open')) {
+        if (tab === 'model-tools' && subTab && MODEL_TOOLS_TABS.some(item => item.id === subTab)) {
+          modelToolsTab = subTab;
+        }
+        if (tab === 'chatgpt-pool' && ['gpt', 'google', 'web'].includes(subTab)) {
+          googlePoolSettings.selectProvider?.(subTab, { render: false, refresh: false });
+        }
+        return selectTab(tab);
       }
-      return selectTab(tab);
-    }),
+      const opened = await openWithOptions({ tab, subTab });
+      if (opened === false) return false;
+      return true;
+    },
     close,
     refresh
   };

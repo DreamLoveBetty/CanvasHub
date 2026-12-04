@@ -647,9 +647,8 @@ body.desk-app[data-desk-style="graphite"][data-theme] {
   --desk-status-alert-dot-shadow: none;
   --desk-status-tip-ink: var(--desk-graphite-ink);
   --desk-status-tip-background: var(--desk-graphite-card);
-  --desk-status-tip-border: transparent;
+  --desk-status-tip-border: var(--desk-graphite-line);
   --desk-status-tip-shadow: var(--desk-graphite-popover-shadow);
-  --desk-status-tip-arrow-background: var(--desk-graphite-card);
   --desk-status-tip-title-ink: var(--desk-graphite-ink);
   --desk-status-tip-muted-ink: var(--desk-graphite-muted);
   --desk-status-tip-body-ink: var(--desk-graphite-ink);
@@ -663,6 +662,18 @@ body.desk-app[data-desk-style="graphite"][data-theme] {
   --desk-status-tip-meta-border: transparent;
   --desk-status-tip-raw-background: var(--desk-graphite-inset);
   --desk-status-tip-raw-border: transparent;
+  --desk-status-tip-divider: var(--desk-graphite-line);
+  --desk-status-tip-sidebar-background: var(--desk-graphite-inset);
+  --desk-status-tip-track-background: var(--desk-graphite-canvas);
+  --desk-status-tip-thumb-background: var(--desk-graphite-card);
+  --desk-status-tip-thumb-shadow: var(--desk-graphite-raised-shadow);
+  --desk-status-tip-row-hover-background: var(--desk-graphite-inset-hover);
+  --desk-status-tip-control-hover-background: var(--desk-graphite-inset-hover);
+  --desk-status-tip-selected-ring: var(--desk-graphite-line);
+  --desk-status-tip-tone-error-surface: var(--desk-status-error-soft-fill);
+  --desk-status-tip-tone-busy-surface: var(--desk-graphite-accent-soft);
+  --desk-status-tip-tone-success-surface: var(--desk-status-success-soft-fill);
+  --desk-status-tip-tone-warning-surface: var(--desk-status-warning-soft-fill);
 }
 
 /* Asset library, prompt library and prompt assistant (phase 4): same token rules as the
@@ -1629,6 +1640,11 @@ body.desk-app[data-desk-style="graphite"][data-theme] .desk-edge-menu__delete:is
 
 /* Frost behind chrome chips, keys and the settings sheet: every graphite surface is opaque. */
 body.desk-app[data-desk-style="graphite"][data-theme] :is(.desk-status-chip, .desk-status-stop, .desk-release__trigger, .desk-settings--workbench) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+body.desk-app[data-desk-style="graphite"][data-theme] #deskStatusTip {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

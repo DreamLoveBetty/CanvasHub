@@ -182,12 +182,14 @@
     const sessions = new Map();
     let catalog = null;
     let catalogPromise = null;
+    let catalogReqId = 0;
     let catalogError = '';
     let wakePollTimer = null;
     let prevWaking = false;
     let prevModelWorking = false;
     let activeModelOp = null;
     let modelPollUntil = 0;
+    let settingsListenerBound = false;
 
     function looksLikeError(text) {
       return /(失败|出错|错误|异常|超时|不足|error|failed|exception|denied|rejected)/i.test(String(text || ''));
@@ -869,10 +871,12 @@
     }
 
     function loadCatalog(force = false) {
-      if (catalogPromise) return catalogPromise;
+      if (force !== true && catalogPromise) return catalogPromise;
+      const reqId = ++catalogReqId;
       const request = force === true ? api.catalog(true) : api.catalog();
-      catalogPromise = request
+      const nextPromise = request
         .then(value => {
+          if (reqId !== catalogReqId) return value;
           const nowWaking = Boolean(value?.colab?.waking);
           const nowModelWorking = Boolean(value?.connected && (value?.gpu?.is_downloading || value?.gpu?.is_loading_vram));
           if (nowModelWorking) {
@@ -910,7 +914,7 @@
           const modelGraceActive = Date.now() < modelPollUntil;
           const justFinishedModel = prevModelWorking && !nowModelWorking && !modelGraceActive;
           const nowBusy = nowWaking || nowModelWorking || modelGraceActive;
-          if (nowBusy) {
+          if (nowBusy && sessions.size) {
             scheduleWakePoll();
           } else if (wakePollTimer) {
             clearTimeout(wakePollTimer);
@@ -944,6 +948,7 @@
           return value;
         })
         .catch(error => {
+          if (reqId !== catalogReqId) throw error;
           sessions.forEach(s => {
             if (s?.node) delete s.node._autoFollowLoaded;
           });
@@ -952,9 +957,10 @@
           throw error;
         })
         .finally(() => {
-          catalogPromise = null;
+          if (catalogPromise === nextPromise) catalogPromise = null;
         });
-      return catalogPromise;
+      catalogPromise = nextPromise;
+      return nextPromise;
     }
 
     function feedback(s, message = '', tone = 'info') {
@@ -1002,7 +1008,9 @@
         for (let index = 0; index < targets.length; index++) {
           const edge = targets[index];
           const target = getNodeState(edge?.to);
-          const slot = Number.isInteger(Number(edge?.outputSlot)) ? Number(edge.outputSlot) : edges.indexOf(edge);
+          const rawSlot = edge?.outputSlot;
+          const parsedSlot = (rawSlot !== undefined && rawSlot !== null && String(rawSlot).trim() !== '') ? Number(rawSlot) : NaN;
+          const slot = Number.isInteger(parsedSlot) && parsedSlot >= 0 ? parsedSlot : edges.indexOf(edge);
           const mediaPath = paths[slot] || paths[0];
           if (!target || !mediaPath) continue;
           if (targetType === 'image') {
@@ -1341,7 +1349,14 @@
       if (input.type === 'checkbox') {
         node.parameters[key] = input.checked;
       } else if (input.type === 'number' || key === 'num_frames' || key === 'batch_count') {
-        node.parameters[key] = Number(input.value);
+        const trimmed = String(input.value ?? '').trim();
+        if (trimmed === '') {
+          delete node.parameters[key];
+        } else {
+          const numeric = Number(trimmed);
+          if (Number.isFinite(numeric)) node.parameters[key] = numeric;
+          else delete node.parameters[key];
+        }
       } else {
         node.parameters[key] = input.value;
       }
@@ -1442,6 +1457,7 @@
           s.ro.observe(bodyHost);
         }
       }
+      bindSettingsListener();
       if (catalog && maybeAutoFollowLoadedModel(s, catalog)) {
         saveState?.();
       }
@@ -1465,11 +1481,32 @@
       clearTimeout(s.timer);
     }
 
+    function handleSettingsUpdated() {
+      Promise.resolve(catalogPromise).catch(() => {}).then(() => loadCatalog(true)).catch(() => {});
+    }
+
+    function bindSettingsListener() {
+      if (settingsListenerBound || typeof window.addEventListener !== 'function') return;
+      window.addEventListener('desktop:easycolab-h3-settings-updated', handleSettingsUpdated);
+      settingsListenerBound = true;
+    }
+
+    function unbindSettingsListener() {
+      if (!settingsListenerBound) return;
+      if (typeof window.removeEventListener === 'function') {
+        window.removeEventListener('desktop:easycolab-h3-settings-updated', handleSettingsUpdated);
+      }
+      settingsListenerBound = false;
+    }
+
     function disposeAll() {
+      catalogReqId += 1;
+      catalogPromise = null;
       if (wakePollTimer) {
         clearTimeout(wakePollTimer);
         wakePollTimer = null;
       }
+      unbindSettingsListener();
       [...sessions.keys()].forEach(dispose);
     }
 
@@ -1510,9 +1547,7 @@
       return list;
     }
 
-    window.addEventListener('desktop:easycolab-h3-settings-updated', () => {
-      Promise.resolve(catalogPromise).catch(() => {}).then(() => loadCatalog()).catch(() => {});
-    });
+    bindSettingsListener();
 
     return Object.freeze({
       nodeHtml,

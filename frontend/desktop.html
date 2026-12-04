@@ -5,21 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="canvashub-version" content="V26.6.7">
   <title>CanvasHub</title>
-  <link rel="stylesheet" href="styles/desktop-tokens.css?v=20261128-perf1">
-  <link rel="stylesheet" href="styles/desktop-liquid.css?v=20261128-perf1">
+  <link rel="stylesheet" href="styles/desktop-tokens.css?v=20261204-status-ui1">
+  <link rel="stylesheet" href="styles/desktop-liquid.css?v=20261204-status-ui1">
   <link rel="stylesheet" href="styles/desktop-shell-geometry.css?v=20261128-perf2">
-  <link rel="stylesheet" href="styles/desktop-settings-auth-geometry.css?v=20261123-b6-polish1">
+  <link rel="stylesheet" href="styles/desktop-settings-auth-geometry.css?v=20261204-status-ui3">
   <link rel="stylesheet" href="styles/desktop-prompt-assistant-geometry.css?v=20261123-b6-polish2">
   <link rel="stylesheet" href="styles/desktop-canvas-nodes-geometry.css?v=20261122-b5-perf1">
   <link rel="stylesheet" href="styles/desktop-gallery-geometry.css?v=20261128-plan-a-type1">
   <link rel="stylesheet" href="styles/desktop-video.css?v=20261111-type-scale1">
-  <link rel="stylesheet" href="styles/desktop-google-web-geometry.css?v=20261112-cookie-field2">
-  <link rel="stylesheet" href="styles/desktop-google-web.css?v=20261112-chrome-keys1">
+  <link rel="stylesheet" href="styles/desktop-google-web-geometry.css?v=20261203-web-reauth1">
+  <link rel="stylesheet" href="styles/desktop-google-web.css?v=20261203-web-reauth1">
   <link rel="stylesheet" href="styles/desktop-layout.css?v=20261122-b3-craft1">
   <link rel="stylesheet" href="styles/desktop-file-results.css?v=20261122-b2-type1">
   <link rel="stylesheet" href="styles/desktop-prompt-library.css?v=20261128-plan-a-type1">
   <link rel="stylesheet" href="styles/desktop-color-bloom.css?v=20261111-type-scale1">
-  <link rel="stylesheet" href="styles/desktop-shell.css?v=20261128-plan-a-type1">
+  <link rel="stylesheet" href="styles/desktop-shell.css?v=20261204-status-ui1">
   <link rel="stylesheet" href="styles/desktop-canvas-nodes.css?v=20261126-link-menu-cap1">
   <link rel="stylesheet" href="styles/desktop-image-group-geometry.css?v=20261111-type-scale1">
   <link rel="stylesheet" href="styles/desktop-image-group.css?v=20261101-image-group-item-delete1">
@@ -28,7 +28,7 @@
   <link rel="stylesheet" href="styles/desktop-gallery.css?v=20261128-gallery-type2">
   <link rel="stylesheet" href="styles/desktop-settings-auth.css?v=20261123-b6-polish1">
   <link rel="stylesheet" href="styles/desktop-creation-tools.css?v=20261102-h3-removal1">
-  <link rel="stylesheet" href="styles/desktop-controls.css?v=20261126-local-ext1">
+  <link rel="stylesheet" href="styles/desktop-controls.css?v=20261203-gallery-fix1">
   <link rel="stylesheet" href="styles/desktop-geometry.css?v=20261128-perf1">
   <link rel="stylesheet" href="styles/desktop-motion.css?v=20261128-perf1">
   <link rel="stylesheet" href="styles/desktop-video-control.css?v=20261111-type-scale1">
@@ -60,7 +60,7 @@
   <link rel="stylesheet" href="styles/desktop-control-material.css?v=20261112-graphite-keys2">
   <link rel="stylesheet" href="styles/desktop-number-stepper.css?v=20261126-local-ext1">
   <link rel="stylesheet" href="styles/desktop-kandinsky-sr.css?v=20261127-kandinsky-sr4">
-  <link rel="stylesheet" href="styles/desktop-graphite.css?v=20261127-kandinsky-sr1">
+  <link rel="stylesheet" href="styles/desktop-graphite.css?v=20261204-status-ui2">
   <!-- local-extensions:styles -->
 </head>
 <body id="deskApp" class="desk-app" data-theme="light" data-app-version="V26.6.7">
@@ -1606,23 +1606,51 @@
     <section class="desk-status-tip" id="deskStatusTip" role="dialog" aria-label="任务状态详情" hidden>
       <header class="desk-status-tip__head">
         <div>
-          <strong id="deskStatusTipTitle">任务状态</strong>
-          <span id="deskStatusTipSubtitle">当前任务</span>
+          <div class="desk-status-tip__title-row">
+            <strong id="deskStatusTipTitle">任务状态</strong>
+            <span class="desk-status-tip__count-pill" id="deskStatusTipCount" hidden></span>
+          </div>
+          <span class="desk-status-tip__subtitle" id="deskStatusTipSubtitle">当前任务</span>
         </div>
         <button type="button" id="deskStatusTipClose" aria-label="关闭任务状态详情" title="关闭">
-          <span aria-hidden="true">×</span>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
         </button>
       </header>
-      <div class="desk-status-tip__summary">
-        <span>简要信息</span>
-        <strong id="deskStatusTipDisplay">就绪</strong>
+      <div class="desk-status-tip__body">
+        <aside class="desk-status-tip__tasks" id="deskStatusTipTasks" hidden>
+          <div class="desk-status-tip__tasks-head">
+            <div class="desk-status-tip__filters" id="deskStatusTipFilters" role="tablist" aria-label="任务筛选">
+              <button type="button" class="is-active" data-status-filter="all" role="tab" aria-selected="true">全部</button>
+              <button type="button" data-status-filter="active" role="tab" aria-selected="false">运行</button>
+              <button type="button" data-status-filter="failed" role="tab" aria-selected="false">失败</button>
+            </div>
+          </div>
+          <div class="desk-status-tip__task-list" id="deskStatusTipTaskList" role="listbox" aria-label="并发任务列表"></div>
+          <div class="desk-status-tip__tasks-foot" id="deskStatusTipTasksFoot" hidden>
+            <button type="button" class="desk-status-tip__clear-btn" id="deskStatusTipClearDone" hidden>清理已完成</button>
+          </div>
+        </aside>
+        <div class="desk-status-tip__detail">
+          <div class="desk-status-tip__summary">
+            <i class="desk-status-tip__summary-dot" aria-hidden="true"></i>
+            <strong id="deskStatusTipDisplay">就绪</strong>
+          </div>
+          <dl class="desk-status-tip__meta" id="deskStatusTipMeta"></dl>
+          <div class="desk-status-tip__raw-section">
+            <div class="desk-status-tip__raw-head">
+              <span>运行日志</span>
+              <div class="desk-status-tip__raw-actions">
+                <button type="button" id="deskStatusTipLocateBtn" hidden>定位节点</button>
+                <button type="button" id="deskStatusTipReauthBtn" hidden>去重新登录</button>
+                <button type="button" id="deskStatusTipCopy">复制</button>
+              </div>
+            </div>
+            <pre class="desk-status-tip__raw" id="deskStatusTipRaw">暂无原始返回信息</pre>
+          </div>
+        </div>
       </div>
-      <dl class="desk-status-tip__meta" id="deskStatusTipMeta"></dl>
-      <div class="desk-status-tip__raw-head">
-        <span>原始返回信息</span>
-        <button type="button" id="deskStatusTipCopy">复制</button>
-      </div>
-      <pre class="desk-status-tip__raw" id="deskStatusTipRaw">暂无原始返回信息</pre>
     </section>
   </main>
 
@@ -1882,7 +1910,7 @@
   </div>
 
   <script src="scripts/desktop-i18n.js?v=20261122-b5-perf1"></script>
-  <script src="scripts/auth-api.js?v=20261122-b4-mobile1"></script>
+  <script src="scripts/auth-api.js?v=20261203-web-reauth1"></script>
   <script src="vendor/fabric.min.js?v=5.3.0"></script>
   <script src="vendor/fabric-eraser.mixin.js?v=20260628-image-editor-pin16"></script>
   <script src="scripts/desktop-state.js?v=20261119-uxseq1"></script>
@@ -1900,14 +1928,14 @@
   <script src="scripts/desktop-preferences.js?v=20261201-release2667"></script>
   <script src="scripts/desktop-select.js?v=20261126-local-ext1"></script>
   <script src="scripts/desktop-number-stepper.js?v=20261126-local-ext1"></script>
-  <script src="scripts/desktop-tasks.js?v=20260921-task-contract1"></script>
+  <script src="scripts/desktop-tasks.js?v=20261203-multi-log1"></script>
   <script src="scripts/desktop-task-output-adapter.js?v=20261102-h3-removal1"></script>
   <script src="scripts/desktop-state-icon.js?v=20261004-state-icons1"></script>
   <script src="scripts/desktop-lora-data.js?v=20261002-lora-library3"></script>
   <script src="scripts/desktop-lora-settings.js?v=20261101-secret-mask2"></script>
   <script src="scripts/desktop-lora-view.js?v=20261122-b5-perf1"></script>
-  <script src="scripts/desktop-api.js?v=20261128-mio-archive1"></script>
-  <script src="scripts/desktop-colab-api.js?v=20261129-colab-direct1"></script>
+  <script src="scripts/desktop-api.js?v=20261203-multi-log1"></script>
+  <script src="scripts/desktop-colab-api.js?v=20261202-audit-fix1"></script>
   <script src="scripts/desktop-krea2-control.js?v=20261030-ui-polish1"></script>
   <script src="scripts/desktop-krea2-model.js?v=20261113-context-menu-sub2"></script>
   <script src="scripts/desktop-krea2-api.js?v=20261116-retire-pe1"></script>
@@ -1929,8 +1957,8 @@
   <script src="scripts/desktop-cyimg-api.js?v=20260927-cyimg2"></script>
   <script src="scripts/desktop-canvas-cyimg.js?v=20261119-uxseq1"></script>
   <script src="scripts/desktop-easycolab-h3-model.js?v=20261130-colab-triprism1"></script>
-  <script src="scripts/desktop-easycolab-h3-api.js?v=20261129-colab-models1"></script>
-  <script src="scripts/desktop-canvas-easycolab-h3.js?v=20261130-colab-triprism1"></script>
+  <script src="scripts/desktop-easycolab-h3-api.js?v=20261202-audit-fix1"></script>
+  <script src="scripts/desktop-canvas-easycolab-h3.js?v=20261202-audit-fix1"></script>
   <script src="scripts/desktop-audio-assets.js?v=20260915-audio-node1"></script>
   <script src="scripts/desktop-audio-meter.js?v=20260915-audio-meter1"></script>
   <script src="scripts/desktop-canvas-audio.js?v=20261030-ui-polish1"></script>
@@ -2008,23 +2036,24 @@
   <script type="module" src="scripts/desktop-pose-editor.js?v=20261122-b3-craft1"></script>
   <script src="scripts/desktop-layout-editor.js?v=20260908-layout-fonts2"></script>
   <script src="scripts/desktop-file-results.js?v=20261122-b5-perf1"></script>
-  <script src="scripts/desktop-results.js?v=20261127-kandinsky-sr1"></script>
+  <script src="scripts/desktop-task-status-store.js?v=20261203-multi-log1"></script>
+  <script src="scripts/desktop-results.js?v=20261204-status-ui3"></script>
   <script src="scripts/desktop-compare-viewport.js?v=20260922-compare-zoom2"></script>
   <script src="scripts/desktop-genie-fx.js?v=20261016-genie-fx1"></script>
   <script src="scripts/desktop-gallery-pinterest.js?v=20261019-pinterest-switch1"></script>
   <script src="scripts/desktop-gallery-prompt-sources.js?v=20261016-gallery-sources1"></script>
   <script src="scripts/desktop-gallery-videos.js?v=20261105-video-actions1"></script>
   <script src="scripts/desktop-gallery-audio.js?v=20261109-audio-skeuo2"></script>
-  <script src="scripts/desktop-gallery-mio.js?v=20261128-mio-archive1"></script>
+  <script src="scripts/desktop-gallery-mio.js?v=20261202-audit-fix2"></script>
   <script src="scripts/desktop-gallery-facets.js?v=20261030-gallery-facets1"></script>
   <script src="scripts/desktop-history-results.js?v=20261116-history-comfyvideo1"></script>
-  <script src="scripts/desktop-history.js?v=20261130-colab-h3perf1"></script>
-  <script src="scripts/desktop-google-web.js?v=20261112-chrome-keys1"></script>
-  <script src="scripts/desktop-google-pool.js?v=20261121-quota-row2"></script>
-  <script src="scripts/desktop-colab-settings.js?v=20261130-colab-triprism1"></script>
+  <script src="scripts/desktop-history.js?v=20261202-audit-fix1"></script>
+  <script src="scripts/desktop-google-web.js?v=20261203-web-reauth1"></script>
+  <script src="scripts/desktop-google-pool.js?v=20261203-web-reauth1"></script>
+  <script src="scripts/desktop-colab-settings.js?v=20261202-colab-copy1"></script>
   <script src="scripts/desktop-settings-search.js?v=20261101-secret-mask1"></script>
   <script src="scripts/desktop-settings-drafts.js?v=20261030-settings-drafts1"></script>
-  <script src="scripts/desktop-settings.js?v=20261130-colab-logs3"></script>
+  <script src="scripts/desktop-settings.js?v=20261203-web-reauth1"></script>
   <script src="scripts/desktop-prompt-media.js?v=20260929-prompt-video1"></script>
   <script src="scripts/desktop-prompt-editor.js?v=20260929-prompt-video1"></script>
   <script src="scripts/desktop-prompt-drawer.js?v=20261123-b6-polish1"></script>

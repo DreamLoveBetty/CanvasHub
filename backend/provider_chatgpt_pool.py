@@ -581,143 +581,159 @@ def _generate_image_gpt_pool_stream(
         ),
         stream=True,
     )
-    content_type = str(response.headers.get("content-type") or response.headers.get("Content-Type") or "")
-    if response.status_code >= 400:
-        detail = _pool_error_detail(response)
-        raise RuntimeError(f"HTTP {response.status_code}: {detail or response.text[:300]}")
-    if "application/json" in content_type.lower():
-        data = response.json() if response.text else {}
-        items = data.get("data") if isinstance(data, dict) else []
-        if not isinstance(items, list):
-            raise RuntimeError("sidecar response missing data list")
-        if not items and isinstance(data, dict) and data.get("error"):
-            partial_errors = [item for item in data.get("partial_errors") or [] if isinstance(item, dict)]
-            raise PoolImageStreamResultError(
-                str(data.get("error")),
-                partial_errors=partial_errors,
-                error_code=str(data.get("error_code") or ""),
-                timed_out=bool(data.get("timed_out")),
-                completed_image_count=int(data.get("completed") or 0),
-            )
-        result = save_chatgpt_pool_outputs(items, prompt=prompt, ratio=ratio, resolution=resolution, quality=quality, file_prefix="gpt_pool")
-        if isinstance(data, dict) and data.get("partial_errors"):
-            result["partial_errors"] = data.get("partial_errors")
-        if isinstance(data, dict) and data.get("timed_out"):
-            result["timed_out"] = True
-        result["completed_image_count"] = len(result.get("image_paths") or [])
-        return result
-
-    batch = _new_output_batch("gpt_pool")
-    partial_errors: list[dict[str, Any]] = []
-    final_seen = False
-    provider_timed_out = False
-    sidecar_timed_out = False
-    sidecar_completed_count: int | None = None
-    sidecar_batch_timeout_seconds = 0
     try:
-        for event in _iter_sse_json(response):
-            event_type = str((event or {}).get("type") or "")
-            if event_type == "started":
-                try:
-                    sidecar_batch_timeout_seconds = max(0, int(event.get("batch_timeout_seconds") or 0))
-                except (TypeError, ValueError):
-                    sidecar_batch_timeout_seconds = 0
-                if sidecar_batch_timeout_seconds:
-                    hard_deadline = min(
-                        hard_deadline,
-                        time.monotonic() + sidecar_batch_timeout_seconds + POOL_IMAGE_STREAM_FINAL_GRACE_SECONDS,
+        content_type = str(response.headers.get("content-type") or response.headers.get("Content-Type") or "")
+        if response.status_code >= 400:
+            detail = _pool_error_detail(response)
+            raise RuntimeError(f"HTTP {response.status_code}: {detail or response.text[:300]}")
+        if "application/json" in content_type.lower():
+            data = response.json() if response.text else {}
+            items = data.get("data") if isinstance(data, dict) else []
+            if not isinstance(items, list):
+                raise RuntimeError("sidecar response missing data list")
+            if not items and isinstance(data, dict) and data.get("error"):
+                partial_errors = [item for item in data.get("partial_errors") or [] if isinstance(item, dict)]
+                raise PoolImageStreamResultError(
+                    str(data.get("error")),
+                    partial_errors=partial_errors,
+                    error_code=str(data.get("error_code") or ""),
+                    timed_out=bool(data.get("timed_out")),
+                    completed_image_count=int(data.get("completed") or 0),
+                )
+            result = save_chatgpt_pool_outputs(items, prompt=prompt, ratio=ratio, resolution=resolution, quality=quality, file_prefix="gpt_pool")
+            if isinstance(data, dict) and data.get("partial_errors"):
+                result["partial_errors"] = data.get("partial_errors")
+            if isinstance(data, dict) and data.get("timed_out"):
+                result["timed_out"] = True
+            result["completed_image_count"] = len(result.get("image_paths") or [])
+            return result
+
+        batch = _new_output_batch("gpt_pool")
+        partial_errors: list[dict[str, Any]] = []
+        final_seen = False
+        provider_timed_out = False
+        sidecar_timed_out = False
+        sidecar_completed_count: int | None = None
+        sidecar_batch_timeout_seconds = 0
+        try:
+            for event in _iter_sse_json(response):
+                event_type = str((event or {}).get("type") or "")
+                if event_type == "started":
+                    try:
+                        sidecar_batch_timeout_seconds = max(0, int(event.get("batch_timeout_seconds") or 0))
+                    except (TypeError, ValueError):
+                        sidecar_batch_timeout_seconds = 0
+                    if sidecar_batch_timeout_seconds:
+                        hard_deadline = min(
+                            hard_deadline,
+                            time.monotonic() + sidecar_batch_timeout_seconds + POOL_IMAGE_STREAM_FINAL_GRACE_SECONDS,
+                        )
+                    continue
+                if time.monotonic() >= hard_deadline:
+                    provider_timed_out = True
+                    effective_timeout = sidecar_batch_timeout_seconds or max(1, int(timeout))
+                    timeout_errors = _stream_batch_timeout_errors(
+                        batch,
+                        requested_count,
+                        effective_timeout,
+                        partial_errors,
                     )
-                continue
-            if time.monotonic() >= hard_deadline:
+                    partial_errors.extend(timeout_errors)
+                    close_response = getattr(response, "close", None)
+                    if callable(close_response):
+                        close_response()
+                    if not batch.get("entries"):
+                        raise PoolStreamDeadlineError(
+                            "ChatGPT account pool image generation timed out before any image completed: "
+                            f"batch hard timeout after {effective_timeout} seconds"
+                        )
+                    break
+                if event_type == "image":
+                    item = event.get("item") if isinstance(event.get("item"), dict) else {}
+                    _append_chatgpt_pool_output(
+                        batch,
+                        item,
+                        prompt,
+                        ratio,
+                        resolution,
+                        quality,
+                        requested_count,
+                        request_index=event.get("index"),
+                    )
+                    if on_image_saved and batch.get("entries"):
+                        partial = _build_chatgpt_pool_output_result(batch)
+                        on_image_saved(partial, len(partial.get("image_paths") or []), requested_count)
+                    continue
+                if event_type == "heartbeat":
+                    if on_provider_wait:
+                        try:
+                            elapsed = max(0, int(event.get("elapsed_seconds") or 0))
+                            if event.get("remaining_seconds") is not None:
+                                remaining = max(0, int(event.get("remaining_seconds") or 0))
+                            else:
+                                sidecar_timeout = sidecar_batch_timeout_seconds or max(
+                                    0,
+                                    int(stream_payload.get("timeout_seconds") or 0),
+                                )
+                                remaining = max(0, sidecar_timeout - elapsed)
+                            on_provider_wait("ChatGPT account pool", elapsed, remaining)
+                        except Exception as callback_exc:
+                            print(f"⚠️ ChatGPT pool wait callback failed: {callback_exc}")
+                    continue
+                if event_type == "error":
+                    partial_error = {"index": event.get("index"), "error": str(event.get("error") or "unknown error")}
+                    for key in ("error_code", "timeout_scope", "timeout_seconds"):
+                        if event.get(key) is not None:
+                            partial_error[key] = event.get(key)
+                    partial_errors.append(partial_error)
+                    continue
+                if event_type == "final":
+                    final_seen = True
+                    sidecar_timed_out = bool(event.get("timed_out"))
+                    try:
+                        sidecar_completed_count = max(0, int(event.get("completed"))) if event.get("completed") is not None else None
+                    except (TypeError, ValueError):
+                        sidecar_completed_count = None
+                    for error in event.get("partial_errors") or []:
+                        if isinstance(error, dict):
+                            partial_errors.append(error)
+                    if event.get("error") and not batch.get("entries"):
+                        raise PoolImageStreamResultError(
+                            str(event.get("error")),
+                            partial_errors=partial_errors,
+                            error_code=str(event.get("error_code") or ""),
+                            timed_out=sidecar_timed_out,
+                            completed_image_count=sidecar_completed_count or 0,
+                        )
+                    if not batch.get("entries"):
+                        items = event.get("data") if isinstance(event.get("data"), list) else []
+                        for index, item in enumerate(items):
+                            if isinstance(item, dict):
+                                _append_chatgpt_pool_output(batch, item, prompt, ratio, resolution, quality, requested_count, index)
+                    break
+        except Exception as exc:
+            if isinstance(exc, PoolStreamDeadlineError):
                 provider_timed_out = True
                 effective_timeout = sidecar_batch_timeout_seconds or max(1, int(timeout))
-                timeout_errors = _stream_batch_timeout_errors(
-                    batch,
-                    requested_count,
-                    effective_timeout,
-                    partial_errors,
-                )
-                partial_errors.extend(timeout_errors)
                 close_response = getattr(response, "close", None)
                 if callable(close_response):
                     close_response()
                 if not batch.get("entries"):
-                    raise PoolStreamDeadlineError(
-                        "ChatGPT account pool image generation timed out before any image completed: "
-                        f"batch hard timeout after {effective_timeout} seconds"
+                    partial_errors.extend(
+                        _stream_batch_timeout_errors(
+                            batch,
+                            requested_count,
+                            effective_timeout,
+                            partial_errors,
+                        )
                     )
-                break
-            if event_type == "image":
-                item = event.get("item") if isinstance(event.get("item"), dict) else {}
-                _append_chatgpt_pool_output(
-                    batch,
-                    item,
-                    prompt,
-                    ratio,
-                    resolution,
-                    quality,
-                    requested_count,
-                    request_index=event.get("index"),
-                )
-                if on_image_saved and batch.get("entries"):
-                    partial = _build_chatgpt_pool_output_result(batch)
-                    on_image_saved(partial, len(partial.get("image_paths") or []), requested_count)
-                continue
-            if event_type == "heartbeat":
-                if on_provider_wait:
-                    try:
-                        elapsed = max(0, int(event.get("elapsed_seconds") or 0))
-                        if event.get("remaining_seconds") is not None:
-                            remaining = max(0, int(event.get("remaining_seconds") or 0))
-                        else:
-                            sidecar_timeout = sidecar_batch_timeout_seconds or max(
-                                0,
-                                int(stream_payload.get("timeout_seconds") or 0),
-                            )
-                            remaining = max(0, sidecar_timeout - elapsed)
-                        on_provider_wait("ChatGPT account pool", elapsed, remaining)
-                    except Exception as callback_exc:
-                        print(f"⚠️ ChatGPT pool wait callback failed: {callback_exc}")
-                continue
-            if event_type == "error":
-                partial_error = {"index": event.get("index"), "error": str(event.get("error") or "unknown error")}
-                for key in ("error_code", "timeout_scope", "timeout_seconds"):
-                    if event.get(key) is not None:
-                        partial_error[key] = event.get(key)
-                partial_errors.append(partial_error)
-                continue
-            if event_type == "final":
-                final_seen = True
-                sidecar_timed_out = bool(event.get("timed_out"))
-                try:
-                    sidecar_completed_count = max(0, int(event.get("completed"))) if event.get("completed") is not None else None
-                except (TypeError, ValueError):
-                    sidecar_completed_count = None
-                for error in event.get("partial_errors") or []:
-                    if isinstance(error, dict):
-                        partial_errors.append(error)
-                if event.get("error") and not batch.get("entries"):
                     raise PoolImageStreamResultError(
-                        str(event.get("error")),
+                        "ChatGPT account pool image generation timed out before any image completed: "
+                        f"batch hard timeout after {effective_timeout} seconds",
                         partial_errors=partial_errors,
-                        error_code=str(event.get("error_code") or ""),
-                        timed_out=sidecar_timed_out,
-                        completed_image_count=sidecar_completed_count or 0,
-                    )
-                if not batch.get("entries"):
-                    items = event.get("data") if isinstance(event.get("data"), list) else []
-                    for index, item in enumerate(items):
-                        if isinstance(item, dict):
-                            _append_chatgpt_pool_output(batch, item, prompt, ratio, resolution, quality, requested_count, index)
-                break
-    except Exception as exc:
-        if isinstance(exc, PoolStreamDeadlineError):
-            provider_timed_out = True
-            effective_timeout = sidecar_batch_timeout_seconds or max(1, int(timeout))
-            close_response = getattr(response, "close", None)
-            if callable(close_response):
-                close_response()
-            if not batch.get("entries"):
+                        error_code="provider_timeout",
+                        timed_out=True,
+                    ) from exc
                 partial_errors.extend(
                     _stream_batch_timeout_errors(
                         batch,
@@ -726,47 +742,36 @@ def _generate_image_gpt_pool_stream(
                         partial_errors,
                     )
                 )
-                raise PoolImageStreamResultError(
-                    "ChatGPT account pool image generation timed out before any image completed: "
-                    f"batch hard timeout after {effective_timeout} seconds",
-                    partial_errors=partial_errors,
-                    error_code="provider_timeout",
-                    timed_out=True,
-                ) from exc
-            partial_errors.extend(
-                _stream_batch_timeout_errors(
-                    batch,
-                    requested_count,
-                    effective_timeout,
-                    partial_errors,
+            elif _is_pool_stream_idle_timeout(exc):
+                provider_timed_out = True
+                idle_timeout = POOL_IMAGE_STREAM_READ_TIMEOUT_SECONDS
+                close_response = getattr(response, "close", None)
+                if callable(close_response):
+                    close_response()
+                partial_errors.extend(
+                    _stream_idle_timeout_errors(
+                        batch,
+                        requested_count,
+                        idle_timeout,
+                        partial_errors,
+                    )
                 )
-            )
-        elif _is_pool_stream_idle_timeout(exc):
-            provider_timed_out = True
-            idle_timeout = POOL_IMAGE_STREAM_READ_TIMEOUT_SECONDS
-            close_response = getattr(response, "close", None)
-            if callable(close_response):
-                close_response()
-            partial_errors.extend(
-                _stream_idle_timeout_errors(
-                    batch,
-                    requested_count,
-                    idle_timeout,
-                    partial_errors,
-                )
-            )
-            if not batch.get("entries"):
-                raise PoolImageStreamResultError(
-                    "ChatGPT account pool sidecar stream stopped sending heartbeats "
-                    f"for {idle_timeout} seconds before any image completed",
-                    partial_errors=partial_errors,
-                    error_code="provider_stream_timeout",
-                    timed_out=True,
-                ) from exc
-        elif not batch.get("entries"):
-            raise
-        else:
-            partial_errors.append({"index": None, "error": str(exc)})
+                if not batch.get("entries"):
+                    raise PoolImageStreamResultError(
+                        "ChatGPT account pool sidecar stream stopped sending heartbeats "
+                        f"for {idle_timeout} seconds before any image completed",
+                        partial_errors=partial_errors,
+                        error_code="provider_stream_timeout",
+                        timed_out=True,
+                    ) from exc
+            elif not batch.get("entries"):
+                raise
+            else:
+                partial_errors.append({"index": None, "error": str(exc)})
+    finally:
+        close_response = getattr(response, "close", None)
+        if callable(close_response):
+            close_response()
 
     if not batch.get("entries"):
         raise PoolImageStreamResultError(

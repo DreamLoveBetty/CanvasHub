@@ -6,6 +6,8 @@ import orjson as json
 STREAMING_FLAG_INDEX = 7
 GEM_FLAG_INDEX = 19
 TEMPORARY_CHAT_FLAG_INDEX = 45
+TOOL_FLAG_INDEX = 49
+IMAGE_GENERATION_TOOL_FLAG = 14
 
 CARD_CONTENT_RE = re.compile(r"^http://googleusercontent\.com/card_content/\d+")
 ARTIFACTS_RE = re.compile(r"http://googleusercontent\.com/\w+/\d+\n*")
@@ -284,4 +286,5 @@ class ErrorCode(IntEnum):
     MODEL_INCONSISTENT = 1050
     MODEL_HEADER_INVALID = 1052
     IP_TEMPORARILY_BLOCKED = 1060
+    RATE_LIMITED_1155 = 1155
 

@@ -372,6 +372,15 @@
     return requireApi().json(`/api/status/${encodeURIComponent(taskId)}`);
   }
 
+  function getGenerationEvents(runId, options = {}) {
+    const id = String(runId || '').trim();
+    if (!id) return Promise.reject(new Error('缺少 generation run_id'));
+    const query = new URLSearchParams();
+    query.set('limit', Math.max(1, Math.min(1000, Number(options.limit || 50))));
+    query.set('offset', Math.max(0, Number(options.offset || 0)));
+    return requireApi().json(`/api/generation-events/${encodeURIComponent(id)}?${query.toString()}`);
+  }
+
   function listAgentRuns(options = {}) {
     const query = new URLSearchParams();
     query.set('limit', Math.max(1, Math.min(100, Number(options.limit || 20))));
@@ -1499,7 +1508,7 @@
   }
 
   function googleWeb(action = 'status', body) {
-    if (!['status', 'config', 'accounts-import', 'account-check', 'account-update', 'account-delete', 'account-expand', 'browser-profiles', 'browser-import'].includes(action)) {
+    if (!['status', 'config', 'accounts-import', 'account-check', 'account-update', 'account-delete', 'account-expand', 'browser-profiles', 'browser-import', 'browser-open'].includes(action)) {
       throw new Error('未知 Web 账号池操作');
     }
     return requireApi().json('/api/google-web/' + action, action === 'status' ? {} : {
@@ -1538,6 +1547,7 @@
     submitBatchConfig: originalReceipt(tasks.batch.submit),
     submitCurrentTask,
     getStatus: originalReceipt(tasks.generation.progress),
+    getGenerationEvents,
     listAgentRuns,
     createAgentRun,
     getAgentRun,

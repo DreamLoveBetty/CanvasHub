@@ -44,10 +44,25 @@ def send_json(handler, data, status=200, extra_headers=None, *, gzip, json):
     handler.wfile.write(body)
 
 
+class PayloadTooLargeError(ValueError):
+    """Raised when Content-Length exceeds the endpoint limit."""
+
+
+def _parse_content_length(handler, max_bytes):
+    raw = handler.headers.get('Content-Length', 0)
+    try:
+        content_length = int(raw or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Content-Length 无效') from exc
+    if content_length < 0:
+        raise ValueError('Content-Length 无效')
+    if max_bytes is not None and content_length > max_bytes:
+        raise PayloadTooLargeError('请求体过大')
+    return content_length
+
+
 def read_json_body(handler, max_bytes=64 * 1024 * 1024, *, json):
-    content_length = int(handler.headers.get('Content-Length', 0))
-    if content_length > max_bytes:
-        raise ValueError('请求体过大')
+    content_length = _parse_content_length(handler, max_bytes)
     body = handler.rfile.read(content_length)
     return json.loads(body or b'{}')
 
@@ -65,8 +80,8 @@ def send_binary_file(handler, path, *, Path, mimetypes):
         handler.wfile.write(f.read())
 
 
-def _read_json_body(handler, *, json):
-    content_length = int(handler.headers.get('Content-Length', 0))
+def _read_json_body(handler, max_bytes=16 * 1024 * 1024, *, json):
+    content_length = _parse_content_length(handler, max_bytes)
     body = handler.rfile.read(content_length)
     if not body:
         return {}

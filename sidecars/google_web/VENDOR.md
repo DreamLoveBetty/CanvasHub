@@ -47,6 +47,19 @@ CanvasHub-local patches:
   is optional, isolated from lookup success/failure, and has no retry/account or
   generation side effects. Host-owned private locator retention and redacted
   diagnostic logs live in `download_diagnostics.py`, not a vendor global/cache.
+- `generate_content` / `generate_content_stream` / `_generate` accept an
+  optional `aspect_ratio` parameter (`"1:1"`, `"9:16"`, `"16:9"`, `"3:4"`, `"4:3"`,
+  `"2:3"`, `"21:9"`, `"1:8"`, `"8:1"`). When `pro_image=True`, `_generate` sends
+  the native image tool payload (`inner_req_list` length `81`, `[49] = 14`,
+  `[68] = 1`, `[79] = 1`, `[80] = 1`, with supported ratios placed at
+  `message_content[9]` as `[None, [None, aspect_ratio]]`) instead of the legacy
+  `[None, [1]]` / `[72] = 7` / `[79] = 3` slots that Google rejected with
+  `BardErrorInfo 1155`. `_process_parts` also recognizes `1155`, attaches the
+  integer `api_error_code` attribute to stream error exceptions, detects
+  `data_analysis_tool` starts in both `[6, 1, 0]` and dict-extension
+  `[2]["7"][1][0]` stream frames, and annotates `image_tool_started = True`
+  when a stream error occurs after image-tool launch for credential-free host
+  diagnostics and short cooldown handling.
 
 The CLI and its Cockpit backend are not imported. These changes do not affect
 the project's existing OAuth/GPT libraries or account stores.

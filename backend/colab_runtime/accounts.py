@@ -147,7 +147,16 @@ class ColabAccountVault:
         self.index_path = self.accounts_dir / "index.json"
         self.oauth_config_path = str(oauth_config_path or "").strip()
         self._lock = threading.RLock()
+        self._refresh_locks: dict[str, threading.Lock] = {}
         self._pending_oauth: dict[str, dict[str, Any]] = {}
+
+    def _refresh_lock_for(self, norm_email: str) -> threading.Lock:
+        with self._lock:
+            lock = self._refresh_locks.get(norm_email)
+            if lock is None:
+                lock = threading.Lock()
+                self._refresh_locks[norm_email] = lock
+            return lock
 
     def _load_index_locked(self) -> dict[str, Any]:
         if not self.index_path.is_file():
@@ -348,12 +357,17 @@ class ColabAccountVault:
             creds = sdk.Credentials.from_authorized_user_file(str(tok_path), sdk.PUBLIC_SCOPES)
 
         if creds and creds.expired and creds.refresh_token:
-            sess = requests.Session()
-            if proxies:
-                sess.proxies.update(dict(proxies))
-            creds.refresh(sdk.GoogleAuthRequest(session=sess))
-            with self._lock:
-                _atomic_write_secret(tok_path, creds.to_json())
+            with self._refresh_lock_for(norm):
+                with self._lock:
+                    if tok_path.is_file():
+                        creds = sdk.Credentials.from_authorized_user_file(str(tok_path), sdk.PUBLIC_SCOPES)
+                if creds and creds.expired and creds.refresh_token:
+                    with requests.Session() as sess:
+                        if proxies:
+                            sess.proxies.update(dict(proxies))
+                        creds.refresh(sdk.GoogleAuthRequest(session=sess))
+                    with self._lock:
+                        _atomic_write_secret(tok_path, creds.to_json())
         if not creds or not creds.valid:
             raise RuntimeError(f"Google 账号授权已失效，请重新绑定: {canonical}")
         return canonical, creds
