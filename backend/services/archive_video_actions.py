@@ -7,6 +7,8 @@ candidate-set snapshots and delete batches, so the existing undo flow restores t
 from __future__ import annotations
 
 import hashlib
+import subprocess
+import sys
 
 VIDEO_ASSET_PREFIX = 'video_'
 # Sidecars written next to an archived video; reference folders are shared and stay put.
@@ -95,4 +97,49 @@ def delete_archive_videos(
         'skipped_files': skipped,
         'set_updates': set_updates,
         'message': '视频已移入废纸篓' if deleted else '视频已从资产库移除',
+    }
+
+
+def _open_in_file_manager(resolved_path):
+    """Open OS file manager pointing at the resolved archived file."""
+    if sys.platform == 'darwin':
+        subprocess.run(
+            ['open', '-R', str(resolved_path)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+    elif sys.platform == 'win32':
+        subprocess.Popen(
+            ['explorer', '/select,', str(resolved_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    else:
+        subprocess.run(
+            ['xdg-open', str(resolved_path.parent)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+
+
+def reveal_archive_video(public_path, *, resolve_video, reveal_path=None):
+    """Reveal an archived video in the OS file manager without returning host paths."""
+    clean_path = str(public_path or '').strip()
+    if not clean_path:
+        raise ValueError('缺少视频路径')
+    resolved = resolve_video(clean_path)
+    if not resolved or not resolved.is_file():
+        raise FileNotFoundError(f'视频不存在：{clean_path}')
+    opener = reveal_path or _open_in_file_manager
+    opener(resolved)
+    return {
+        'ok': True,
+        'path': clean_path,
+        'message': '已在访达中打开存储目录' if sys.platform == 'darwin' else '已打开存储目录',
     }

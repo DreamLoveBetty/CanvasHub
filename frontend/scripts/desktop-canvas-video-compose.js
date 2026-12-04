@@ -172,6 +172,7 @@
         task: {task_id: job?.id || '', node_id: s.id, node_title: `视频合成 · ${s.id.slice(-6)}`, operation_label: '视频合成',
           status: state === 'running' ? 'processing' : state === 'cancelled' ? 'canceled' : state, status_label: label,
           provider_route: 'video_compose_local', detail_title: '视频合成日志', stage: summary, progress_text: summary,
+          created_at: job?.created_at || 0, updated_at: job?.updated_at || job?.finished_at || job?.created_at || 0, finished_at: job?.finished_at || 0,
           raw_detail: JSON.stringify({status: state, stage: job?.stage || summary, summary: job?.summary || null,
             result: job?.result || null}, null, 2) + (message || job?.error ? '\n\n' + (message || job.error) : '')}};
       const key = JSON.stringify(value);

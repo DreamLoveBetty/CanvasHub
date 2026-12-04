@@ -287,7 +287,7 @@ test('settings, asset-library and prompt-library commands take the key caps; pri
   const S = '#deskApp[data-control-material="ambient"]';
   const rows = ['.desk-settings__actions', '.desk-settings-form__actions', '.desk-settings-account__actions', '.desk-lora-actions', '.desk-qwen21-tools__inspection',
     '.desk-qwen21-tools__model', '.desk-qwen21-tools__progress', '.desk-krea2-tools__model', '.desk-krea2-tools__progress'];
-  const libraryRows = ['.desk-gallery__actions', '.desk-gallery-video__actions', '.desk-gallery-file__actions', '.desk-pinterest-state', '.desk-prompt-source-actions',
+  const libraryRows = ['.desk-gallery__actions', '.desk-gallery-file__actions', '.desk-pinterest-state', '.desk-prompt-source-actions',
     '.desk-prompt-library__header-actions', '.desk-prompt-editor-pane__head-actions', '.desk-prompt-editor-actions', '.desk-prompt-extractor__footer'];
   const T = `:is(.desk-node :is(.desk-button, .desk-node-delete, .desk-generation-action, .desk-key), .desk-settings :is(${rows.join(', ')}) > button, .desk-settings .desk-color-bloom__control > .desk-button, `
     + `:is(.desk-gallery, .desk-prompt-library) .desk-button, :is(${libraryRows.join(', ')}) > button, .desk-prompt-template__create, .desk-prompt-library__load-more, `
@@ -316,6 +316,7 @@ test('settings, asset-library and prompt-library commands take the key caps; pri
   assert.doesNotMatch(roleRules, /--amb-albedo|--amb-light-hue|--amb-light-saturation/);
   // Pickers, select triggers, link-style clears and favourites are outside the key-cap target.
   assert.doesNotMatch(T, /desk-color-bloom__(petal|trigger)|desk-select|secret-clear|favorite/);
+  assert.doesNotMatch(T, /desk-gallery-video__actions/);
 });
 
 test('matte and shiny caps sit in a lume well (upstream .amb-button clearance ring); glass keeps its own ring', () => {

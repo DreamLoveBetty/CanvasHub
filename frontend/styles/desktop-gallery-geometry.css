@@ -1108,8 +1108,9 @@ body.desk-app[data-lang="en"] .desk-gallery-tabs button[data-gallery-view="sets"
 
 :where(body.desk-app[data-theme]) .desk-gallery-video__actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
 }
 
 :where(body.desk-app[data-theme]) .desk-gallery-video-folder {
@@ -1282,6 +1283,16 @@ body.desk-app[data-lang="en"] .desk-gallery-tabs button[data-gallery-view="sets"
 
 :where(body.desk-app[data-theme]) .desk-gallery-video-detail__media .desk-gallery-video__actions {
   justify-content: flex-end;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+:where(body.desk-app[data-theme]) .desk-gallery-video-detail__media .desk-gallery-video__actions::-webkit-scrollbar {
+  display: none;
+}
+
+:where(body.desk-app[data-theme]) .desk-gallery-video-detail__media .desk-gallery-video__actions button[data-gallery-video-reveal] {
+  margin-right: auto;
 }
 
 :where(body.desk-app[data-theme]) .desk-gallery-file {

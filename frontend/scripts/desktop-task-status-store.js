@@ -28,6 +28,12 @@
     return 'info';
   }
 
+  function filterForCategory(category) {
+    if (category === 'busy') return 'active';
+    if (category === 'error') return 'failed';
+    return 'history';
+  }
+
   function resolveIdentity(task = {}) {
     const taskId = String(task.task_id || task.taskId || task.id || task.batch_id || '').trim();
     const domain = String(task.task_domain || task.domain || task.type || 'generation').trim() || 'generation';
@@ -73,7 +79,7 @@
     let seq = 0;
     let selectedKey = '';
     let pinnedByUser = false;
-    let filter = 'all';
+    let filter = 'active';
 
     function sortComparator(a, b) {
       const rank = entry => (entry.category === 'busy' ? 0 : (entry.category === 'error' ? 1 : 2));
@@ -85,36 +91,42 @@
 
     function normalizeFilter(targetFilter) {
       const value = String(targetFilter || '').trim().toLowerCase();
-      if (value === 'active' || value === 'busy') return 'active';
       if (value === 'failed' || value === 'error') return 'failed';
-      return 'all';
+      if (value === 'history' || value === 'done' || value === 'completed') return 'history';
+      if (value === 'active' || value === 'busy' || value === 'running') return 'active';
+      return 'active';
     }
 
     function list(targetFilter = filter) {
       const activeFilter = normalizeFilter(targetFilter);
       const items = [...entries.values()].sort(sortComparator);
-      if (activeFilter === 'active') return items.filter(item => item.category === 'busy');
       if (activeFilter === 'failed') return items.filter(item => item.category === 'error');
-      return items;
+      if (activeFilter === 'history') return items.filter(item => item.category !== 'busy' && item.category !== 'error');
+      return items.filter(item => item.category === 'busy');
     }
 
     function counts() {
       let active = 0;
       let failed = 0;
-      let terminal = 0;
+      let history = 0;
       let unreadFailed = 0;
       entries.forEach(entry => {
         if (entry.category === 'busy') {
           active += 1;
-        } else {
-          terminal += 1;
-        }
-        if (entry.category === 'error') {
+        } else if (entry.category === 'error') {
           failed += 1;
           if (entry.unreadError) unreadFailed += 1;
+        } else {
+          history += 1;
         }
       });
-      return { total: entries.size, active, failed, terminal, unreadFailed };
+      return { total: entries.size, active, failed, history, terminal: failed + history, unreadFailed };
+    }
+
+    function resolveOpenFilter() {
+      const summary = counts();
+      if (summary.unreadFailed > 0) return 'failed';
+      return 'active';
     }
 
     function pruneHistory() {
@@ -148,6 +160,7 @@
       const explicitFocus = Boolean(meta.explicitFocus || source.explicit_focus);
       const pinFocus = Boolean(meta.pin);
       const isTipOpen = Boolean(meta.isTipOpen);
+      const isSeed = Boolean(meta.seed);
       const category = classifyCategory(source.status, meta.tone);
 
       if (isIdlePlaceholder(source, category)) {
@@ -169,7 +182,7 @@
         || ''
       ).trim();
       const tone = meta.tone || defaultToneForCategory(category, 'info');
-      const now = Number(meta.now || Date.now());
+      const now = Number(meta.updatedAt || meta.now || Date.now());
       seq += 1;
 
       const entry = {
@@ -183,12 +196,15 @@
         updatedAt: now,
         seq,
         unreadError: category === 'error'
-          ? (isTipOpen && (selectedKey === identity.key || explicitFocus) ? false : (prev?.category === 'error' ? prev.unreadError : true))
+          ? (isSeed
+            ? (prev ? prev.unreadError : false)
+            : (isTipOpen && (selectedKey === identity.key || explicitFocus) ? false : (prev?.category === 'error' ? prev.unreadError : true)))
           : false,
         task: mergedTask
       };
       entries.set(identity.key, entry);
 
+      const sameOpenFilter = !isTipOpen || filter === filterForCategory(category);
       const currentSelected = entries.get(selectedKey) || null;
       if (explicitFocus) {
         selectedKey = entry.key;
@@ -199,9 +215,9 @@
         selectedKey = entry.key;
       } else if (selectedKey === entry.key) {
         if (isTipOpen && entry.category === 'error') entry.unreadError = false;
-      } else if (!(pinnedByUser && isTipOpen)) {
+      } else if (!(pinnedByUser && isTipOpen) && sameOpenFilter) {
         const newlyFailed = prevCategory !== 'error' && entry.category === 'error';
-        if (newlyFailed) {
+        if (newlyFailed && !isSeed) {
           selectedKey = entry.key;
           if (isTipOpen) entry.unreadError = false;
         } else if (currentSelected.category !== 'error') {
@@ -269,9 +285,50 @@
       }
     }
 
+    function clearByFilter(targetFilter) {
+      const normalized = normalizeFilter(targetFilter);
+      if (normalized === 'active') return getSelected();
+      for (const [key, entry] of [...entries.entries()]) {
+        if (normalized === 'failed' && entry.category === 'error') {
+          entries.delete(key);
+        } else if (normalized === 'history' && entry.category !== 'busy' && entry.category !== 'error') {
+          entries.delete(key);
+        }
+      }
+      if (!entries.has(selectedKey)) {
+        const next = [...entries.values()].sort(sortComparator)[0];
+        selectedKey = next?.key || '';
+        pinnedByUser = false;
+      }
+      return getSelected();
+    }
+
+    function clearFailed() {
+      return clearByFilter('failed');
+    }
+
+    function clearHistory() {
+      return clearByFilter('history');
+    }
+
     function clearTerminal() {
       for (const [key, entry] of [...entries.entries()]) {
         if (entry.category !== 'busy') entries.delete(key);
+      }
+      if (!entries.has(selectedKey)) {
+        const next = [...entries.values()].sort(sortComparator)[0];
+        selectedKey = next?.key || '';
+        pinnedByUser = false;
+      }
+      return getSelected();
+    }
+
+    function prune(predicate) {
+      if (typeof predicate !== 'function') return getSelected();
+      for (const [key, entry] of [...entries.entries()]) {
+        if (predicate(entry, key)) {
+          entries.delete(key);
+        }
       }
       if (!entries.has(selectedKey)) {
         const next = [...entries.values()].sort(sortComparator)[0];
@@ -320,13 +377,20 @@
       selectByNode,
       setFilter,
       getFilter,
+      filterForCategory,
+      resolveOpenFilter,
       clearPin,
+      isPinned: () => pinnedByUser,
       markSelectedRead,
+      clearByFilter,
+      clearFailed,
+      clearHistory,
       clearTerminal,
+      prune,
       resetIdle,
       formatBottomBar
     });
   }
 
-  window.DesktopTaskStatusStore = Object.freeze({ create, resolveIdentity, classifyCategory });
+  window.DesktopTaskStatusStore = Object.freeze({ create, resolveIdentity, classifyCategory, filterForCategory });
 })();

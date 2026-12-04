@@ -21,6 +21,9 @@
   let statusDockResizeObserver = null;
   let statusDockHistoryObserver = null;
   let statusStore = null;
+  const STATUS_CLEAR_STORAGE_KEY = 'desktop_status_clear_state_v1';
+  let runtimeBoot = { loaded: false, bootId: '', startedAt: 0, taskIds: new Set() };
+  let clearedState = { bootId: '', failed: {}, history: {} };
   const generationEventsCache = new Map();
   const generationEventsInflight = new Set();
   const STATUS_TONE_CLASSES = [
@@ -117,6 +120,7 @@
       'deskStatusTipClearDone',
       'deskStatusTipTaskList',
       'deskStatusTipTasksFoot',
+      'deskStatusTipDetailEmpty',
       'deskStatusTipDisplay',
       'deskStatusTipMeta',
       'deskStatusTipRaw',
@@ -251,10 +255,143 @@
     );
   }
 
-  function applyPersistedOutputSnapshot(resultNodeId, output = {}) {
+  function applyPersistedOutputSnapshot(resultNodeId, output = {}, options = {}) {
     if (!outputHasVisibleState(output)) return;
     const taskId = output.taskId || output.task_id || '';
-    applyTask(taskFromOutputSnapshot(output, taskId), resultNodeId);
+    applyTask(taskFromOutputSnapshot(output, taskId), resultNodeId, options);
+  }
+
+  function toEpochSeconds(value) {
+    const num = Number(value || 0);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return num > 1e11 ? num / 1000 : num;
+  }
+
+  function extractTaskEventSeconds(task = {}) {
+    const finished = toEpochSeconds(task.finished_at ?? task.finishedAt);
+    const created = toEpochSeconds(task.created_at ?? task.createdAt);
+    const best = Math.max(finished, created);
+    if (best > 0) return best;
+    return toEpochSeconds(task.updated_at ?? task.updatedAt);
+  }
+
+  function loadClearedState(bootId = '') {
+    const fallback = { bootId: String(bootId || ''), failed: {}, history: {} };
+    try {
+      const raw = window.localStorage?.getItem?.(STATUS_CLEAR_STORAGE_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return fallback;
+      if (bootId && parsed.bootId && parsed.bootId !== bootId) return fallback;
+      return {
+        bootId: String(parsed.bootId || bootId || ''),
+        failed: parsed.failed && typeof parsed.failed === 'object' ? { ...parsed.failed } : {},
+        history: parsed.history && typeof parsed.history === 'object' ? { ...parsed.history } : {}
+      };
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function saveClearedState() {
+    try {
+      window.localStorage?.setItem?.(STATUS_CLEAR_STORAGE_KEY, JSON.stringify(clearedState));
+    } catch (error) {}
+  }
+
+  function resetClearedStateForBoot(bootId = '') {
+    const nextBoot = String(bootId || '').trim();
+    if (!nextBoot) return;
+    const inMemoryBoot = String(clearedState.bootId || '').trim();
+    if (!inMemoryBoot) {
+      const stored = loadClearedState(nextBoot);
+      if (stored.bootId === nextBoot) {
+        clearedState = {
+          bootId: nextBoot,
+          failed: { ...stored.failed, ...(clearedState.failed || {}) },
+          history: { ...stored.history, ...(clearedState.history || {}) }
+        };
+      } else {
+        clearedState = {
+          bootId: nextBoot,
+          failed: { ...(clearedState.failed || {}) },
+          history: { ...(clearedState.history || {}) }
+        };
+      }
+      saveClearedState();
+      return;
+    }
+    if (inMemoryBoot === nextBoot) return;
+    const stored = loadClearedState(nextBoot);
+    clearedState = stored.bootId === nextBoot
+      ? stored
+      : { bootId: nextBoot, failed: {}, history: {} };
+    saveClearedState();
+  }
+
+  function isSuppressedByBootOrClear(task = {}, category = '', identityKey = '') {
+    if (category === 'busy') {
+      if (identityKey) {
+        let changed = false;
+        if (clearedState.failed && Object.prototype.hasOwnProperty.call(clearedState.failed, identityKey)) {
+          delete clearedState.failed[identityKey];
+          changed = true;
+        }
+        if (clearedState.history && Object.prototype.hasOwnProperty.call(clearedState.history, identityKey)) {
+          delete clearedState.history[identityKey];
+          changed = true;
+        }
+        if (changed) saveClearedState();
+      }
+      return false;
+    }
+    const filterKey = category === 'error' ? 'failed' : 'history';
+    const bucket = clearedState[filterKey] || {};
+    const clearedAt = Number(bucket[identityKey] || 0);
+    const evSec = extractTaskEventSeconds(task);
+    const taskId = String(task?.task_id || task?.taskId || task?.id || task?.batch_id || '').trim();
+    if (clearedAt > 0 && ((evSec > 0 && evSec <= clearedAt) || (!evSec && Boolean(taskId)))) {
+      return true;
+    }
+    if (runtimeBoot.loaded && runtimeBoot.startedAt > 0) {
+      if (taskId && runtimeBoot.taskIds.has(taskId)) {
+        return false;
+      }
+      if (evSec > 0 && evSec < Math.floor(runtimeBoot.startedAt)) {
+        return true;
+      }
+      if (evSec === 0 && taskId && !runtimeBoot.taskIds.has(taskId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function recordRuntimeLiveTaskId(task = {}, category = '') {
+    const taskId = String(task?.task_id || task?.taskId || task?.id || task?.batch_id || '').trim();
+    if (!taskId) return;
+    if (category === 'busy' || runtimeBoot.loaded) {
+      runtimeBoot.taskIds.add(taskId);
+    }
+  }
+
+  function findCanvasNodeForTask(taskId = '') {
+    const id = String(taskId || '').trim();
+    if (!id) return null;
+    const outputs = DesktopState.state?.outputs || {};
+    const nodes = DesktopState.state?.canvas?.nodes || {};
+    for (const [nodeId, output] of Object.entries(outputs)) {
+      if (!output || typeof output !== 'object') continue;
+      if (String(output.taskId || output.task_id || '').trim() === id && nodes[nodeId]) {
+        return nodes[nodeId];
+      }
+    }
+    for (const node of Object.values(nodes)) {
+      if (!node || typeof node !== 'object') continue;
+      const candidate = String(node.jobId || node.resultJobId || '').trim();
+      if (candidate === id) return node;
+    }
+    return null;
   }
 
   function resetOutputTiming(output) {
@@ -351,7 +488,11 @@
     const targetNodeId = String(nodeId || '').trim();
     if (!targetNodeId) return;
     const store = ensureStatusStore();
-    if (store?.selectByNode(targetNodeId)) {
+    const matched = store?.selectByNode(targetNodeId);
+    if (matched) {
+      if (statusTipOpen && store.filterForCategory) {
+        store.setFilter(store.filterForCategory(matched.category));
+      }
       syncSelectedStatusFromStore({ renderBottom: true });
       scheduleStatusTipPosition();
       if (statusTipOpen) renderStatusTip();
@@ -365,12 +506,21 @@
       ? 'error'
       : (DesktopState.isSuccess(status) ? 'success' : 'info');
     if (store) {
-      store.upsert(snapshot, {
+      const category = window.DesktopTaskStatusStore?.classifyCategory?.(status, tone) || 'info';
+      const identity = window.DesktopTaskStatusStore?.resolveIdentity?.(snapshot) || { key: '' };
+      if (isSuppressedByBootOrClear(snapshot, category, identity.key)) {
+        return;
+      }
+      recordRuntimeLiveTaskId(snapshot, category);
+      const selected = store.upsert(snapshot, {
         message: snapshot.display_error || snapshot.error || snapshot.progress_text || DesktopState.getStatusLabel(status),
         tone,
         explicitFocus: true,
         isTipOpen: statusTipOpen
       });
+      if (statusTipOpen && selected && store.filterForCategory) {
+        store.setFilter(store.filterForCategory(selected.category));
+      }
       syncSelectedStatusFromStore({ renderBottom: true });
     } else {
       statusTipTask = buildStatusTipTask(snapshot, output);
@@ -387,12 +537,22 @@
     if (store) {
       const built = buildStatusTipTask(task);
       built.status_tone = tone;
-      store.upsert(built, {
+      const category = window.DesktopTaskStatusStore?.classifyCategory?.(built.status, tone) || 'info';
+      const identity = window.DesktopTaskStatusStore?.resolveIdentity?.(built) || { key: '' };
+      if (isSuppressedByBootOrClear(built, category, identity.key)) {
+        return;
+      }
+      recordRuntimeLiveTaskId(built, category);
+      const isExplicit = Boolean(explicitFocus || task?.explicit_focus);
+      const selected = store.upsert(built, {
         message: message || built.progress_text || DEFAULT_STATUS_MESSAGE,
         tone,
-        explicitFocus: Boolean(explicitFocus || task?.explicit_focus),
+        explicitFocus: isExplicit,
         isTipOpen: statusTipOpen
       });
+      if (statusTipOpen && isExplicit && selected && store.filterForCategory) {
+        store.setFilter(store.filterForCategory(selected.category));
+      }
       syncSelectedStatusFromStore({ renderBottom: true });
       scheduleStatusTipPosition();
       if (statusTipOpen && transientTimer) renderStatusTip();
@@ -706,6 +866,59 @@
 
   const MONO_META_LABELS = new Set(['任务 ID', 'Run ID', '错误码', '分类', '阶段']);
 
+  function switchStatusTipFilter(nextFilter) {
+    const store = statusStore;
+    if (!store) return;
+    const normalized = store.setFilter(nextFilter);
+    const items = store.list(normalized);
+    if (items.length > 0) {
+      const selected = store.getSelected();
+      const target = (selected && store.isPinned?.() && items.some(item => item.key === selected.key))
+        ? selected
+        : items[0];
+      store.select(target.key, { pin: true });
+      syncSelectedStatusFromStore({ renderBottom: true });
+    }
+    renderStatusTip();
+  }
+
+  function renderStatusTipEmptyDetail(activeFilter, storeCounts = {}) {
+    const titleByFilter = {
+      active: '运行中的任务',
+      failed: '失败的任务',
+      history: '历史任务'
+    };
+    const subtitleByFilter = {
+      active: '当前无进行中的后台任务',
+      failed: '暂无异常或失败记录',
+      history: '暂无已完成的历史记录'
+    };
+    const bodyByFilter = {
+      active: '画布中触发生成、编辑或推理后，实时进度与日志会显示在这里。',
+      failed: '所有任务运行正常，暂时没有需要处理的失败记录。',
+      history: '已完成、已保存或已取消的任务记录会归档在这里。'
+    };
+    if (els.deskStatusTipTitle) els.deskStatusTipTitle.textContent = titleByFilter[activeFilter] || '任务状态';
+    if (els.deskStatusTipSubtitle) els.deskStatusTipSubtitle.textContent = subtitleByFilter[activeFilter] || '';
+    if (els.deskStatusTipDetailEmpty) {
+      const actions = [];
+      if (activeFilter !== 'active' && (storeCounts.active || 0) > 0) {
+        actions.push(`<button type="button" data-status-jump="active">查看运行 (${storeCounts.active})</button>`);
+      }
+      if (activeFilter !== 'failed' && (storeCounts.failed || 0) > 0) {
+        actions.push(`<button type="button" data-status-jump="failed">查看失败 (${storeCounts.failed})</button>`);
+      }
+      if (activeFilter !== 'history' && (storeCounts.history || 0) > 0) {
+        actions.push(`<button type="button" data-status-jump="history">查看历史 (${storeCounts.history})</button>`);
+      }
+      els.deskStatusTipDetailEmpty.innerHTML = ''
+        + `<strong>${escapeHtml(subtitleByFilter[activeFilter] || '暂无任务')}</strong>`
+        + `<p>${escapeHtml(bodyByFilter[activeFilter] || '')}</p>`
+        + (actions.length ? `<div class="desk-status-tip__empty-actions">${actions.join('')}</div>` : '');
+      els.deskStatusTipDetailEmpty.hidden = false;
+    }
+  }
+
   function renderStatusTipTasks(selectedKey) {
     const container = els.deskStatusTipTasks;
     const store = statusStore;
@@ -719,30 +932,34 @@
     if (!showList) return;
     const activeFilter = store.getFilter();
     if (els.deskStatusTipFilters) {
-      const countsByFilter = { all: summary.total, active: summary.active, failed: summary.failed };
-      const labelsByFilter = { all: '全部', active: '运行', failed: '失败' };
+      const countsByFilter = { active: summary.active, failed: summary.failed, history: summary.history };
+      const labelsByFilter = { active: '运行', failed: '失败', history: '历史' };
+      const ariaLabelsByFilter = { active: '运行中的任务', failed: '失败的任务', history: '历史任务' };
       els.deskStatusTipFilters.querySelectorAll?.('[data-status-filter]')?.forEach(button => {
-        const key = button.dataset.statusFilter || 'all';
+        const key = button.dataset.statusFilter || 'active';
         const isCurrent = key === activeFilter;
         button.classList?.toggle?.('is-active', isCurrent);
         button.setAttribute?.('aria-selected', isCurrent ? 'true' : 'false');
+        button.setAttribute?.('title', `${ariaLabelsByFilter[key] || labelsByFilter[key] || key} (${countsByFilter[key] ?? 0})`);
         button.textContent = `${labelsByFilter[key] || key} ${countsByFilter[key] ?? 0}`;
       });
     }
-    const noTerminal = summary.terminal === 0;
+    const clearConfig = activeFilter === 'failed' && summary.failed > 0
+      ? `清理失败 (${summary.failed})`
+      : (activeFilter === 'history' && summary.history > 0 ? `清空历史 (${summary.history})` : '');
     if (els.deskStatusTipTasksFoot) {
-      els.deskStatusTipTasksFoot.hidden = noTerminal;
+      els.deskStatusTipTasksFoot.hidden = !clearConfig;
     }
     if (els.deskStatusTipClearDone) {
-      els.deskStatusTipClearDone.hidden = noTerminal;
-      if (!noTerminal) els.deskStatusTipClearDone.textContent = `清理已完成 (${summary.terminal})`;
+      els.deskStatusTipClearDone.hidden = !clearConfig;
+      if (clearConfig) els.deskStatusTipClearDone.textContent = clearConfig;
     }
     if (els.deskStatusTipTaskList) {
       const items = store.list(activeFilter);
       if (!items.length) {
         const emptyText = activeFilter === 'active'
           ? '暂无运行中的任务'
-          : (activeFilter === 'failed' ? '暂无失败任务' : '暂无任务');
+          : (activeFilter === 'failed' ? '暂无失败任务' : '暂无历史任务');
         els.deskStatusTipTaskList.innerHTML = `<div class="desk-status-tip__task-empty">${emptyText}</div>`;
         return;
       }
@@ -779,24 +996,52 @@
   function renderStatusTip() {
     const panel = els.deskStatusTip;
     if (!panel) return;
-    const selectedItem = statusStore?.getSelected() || null;
     const storeCounts = statusStore?.counts?.() || null;
+    const isMulti = Boolean(storeCounts && storeCounts.total > 1);
+    const activeFilter = statusStore?.getFilter?.() || 'active';
+    const filteredItems = (isMulti && statusStore) ? statusStore.list(activeFilter) : [];
+    let selectedItem = statusStore?.getSelected() || null;
+    if (isMulti && filteredItems.length > 0 && (!selectedItem || !filteredItems.some(item => item.key === selectedItem.key))) {
+      statusStore.select(filteredItems[0].key, { pin: false });
+      syncSelectedStatusFromStore({ renderBottom: false });
+      selectedItem = statusStore.getSelected() || null;
+    }
+    const isEmptyFilterView = isMulti && filteredItems.length === 0;
     const task = getStatusTipTask();
-    panel.dataset.extended = String(Boolean(task?.raw_detail));
-    panel.dataset.multi = String(Boolean(storeCounts && storeCounts.total > 1));
+    panel.dataset.extended = String(Boolean(!isEmptyFilterView && task?.raw_detail));
+    panel.dataset.multi = String(isMulti);
+    panel.dataset.emptyView = String(isEmptyFilterView);
     panel.dataset.hasError = String(Boolean(storeCounts && storeCounts.failed > 0));
     renderStatusTipTasks(selectedItem?.key || '');
     if (els.deskStatusTipCount) {
-      if (storeCounts && storeCounts.total > 1) {
+      if (isMulti && (storeCounts.active > 0 || storeCounts.failed > 0)) {
         const parts = [];
         if (storeCounts.active > 0) parts.push(`运行 ${storeCounts.active}`);
         if (storeCounts.failed > 0) parts.push(`失败 ${storeCounts.failed}`);
-        els.deskStatusTipCount.textContent = parts.length ? parts.join(' · ') : `${storeCounts.total} 项`;
+        els.deskStatusTipCount.textContent = parts.join(' · ');
         els.deskStatusTipCount.hidden = false;
       } else {
         els.deskStatusTipCount.textContent = '';
         els.deskStatusTipCount.hidden = true;
       }
+    }
+    if (isEmptyFilterView) {
+      renderStatusTipEmptyDetail(activeFilter, storeCounts || {});
+      statusTipRawText = '';
+      if (els.deskStatusTipLocateBtn) {
+        els.deskStatusTipLocateBtn.hidden = true;
+        els.deskStatusTipLocateBtn.dataset.nodeId = '';
+      }
+      if (els.deskStatusTipReauthBtn) {
+        els.deskStatusTipReauthBtn.hidden = true;
+      }
+      resetStatusTipCopyButton();
+      panel.dataset.tone = 'info';
+      scheduleStatusTipPosition();
+      return;
+    }
+    if (els.deskStatusTipDetailEmpty) {
+      els.deskStatusTipDetailEmpty.hidden = true;
     }
     const status = String(task?.status || 'idle');
     const displaySource = task?.display_error
@@ -866,6 +1111,15 @@
   function openStatusTip() {
     const panel = els.deskStatusTip;
     if (!panel) return;
+    if (statusStore) {
+      const openFilter = statusStore.resolveOpenFilter?.() || 'active';
+      statusStore.setFilter(openFilter);
+      const openItems = statusStore.list(openFilter);
+      const selected = statusStore.getSelected();
+      if (openItems.length && (!selected || !openItems.some(item => item.key === selected.key))) {
+        statusStore.select(openItems[0].key, { pin: false });
+      }
+    }
     statusStore?.markSelectedRead();
     syncSelectedStatusFromStore({ renderBottom: true });
     statusTipOpen = true;
@@ -1659,14 +1913,22 @@
       const store = ensureStatusStore();
       const snapshot = enrichOutputTaskSnapshot(task, output, resultNodeId);
       if (store) {
-        store.upsert(snapshot, {
-          message: nextBottomMessage,
-          tone: nextBottomTone,
-          explicitFocus: Boolean(options?.explicitFocus),
-          isTipOpen: statusTipOpen
-        });
+        const category = window.DesktopTaskStatusStore?.classifyCategory?.(snapshot.status, nextBottomTone)
+          || (nextBottomTone === 'error' ? 'error' : 'info');
+        const identity = window.DesktopTaskStatusStore?.resolveIdentity?.(snapshot) || { key: '' };
+        const skipStore = Boolean(options?.skipStatusStore)
+          || isSuppressedByBootOrClear(snapshot, category, identity.key);
+        if (!skipStore) {
+          recordRuntimeLiveTaskId(snapshot, category);
+          store.upsert(snapshot, {
+            message: nextBottomMessage,
+            tone: nextBottomTone,
+            explicitFocus: Boolean(options?.explicitFocus),
+            isTipOpen: statusTipOpen
+          });
+        }
         syncSelectedStatusFromStore({ renderBottom: true });
-      } else {
+      } else if (!options?.skipStatusStore) {
         statusTipTask = buildStatusTipTask(snapshot, output);
         setBottomStatus(nextBottomMessage, nextBottomTone);
       }
@@ -1944,11 +2206,15 @@
   async function restoreTaskEntry(entry) {
     const { resultNodeId, taskId, output } = entry;
     if (outputHasVisibleState(output)) {
-      applyPersistedOutputSnapshot(resultNodeId, output);
+      applyPersistedOutputSnapshot(resultNodeId, output, {
+        skipStatusStore: !DesktopState.isInFlight(output?.status)
+      });
     }
     try {
       const task = await DesktopApi.getStatus(taskId);
-      applyTask({ ...task, task_id: taskId }, resultNodeId);
+      const fullTask = { ...task, task_id: taskId };
+      const shouldFeedStore = DesktopState.isInFlight(task.status);
+      applyTask(fullTask, resultNodeId, { skipStatusStore: !shouldFeedStore });
       if (DesktopState.isInFlight(task.status)) {
         scheduleResultPoll(resultNodeId, taskId, task.status === 'queued' ? 1800 : 1200);
       } else {
@@ -1963,6 +2229,72 @@
       }
       throw error;
     }
+  }
+
+  async function loadRuntimeRecentTasks(limit = 20) {
+    const getter = DesktopApi?.getRuntimeRecentTasks;
+    if (typeof getter !== 'function') return null;
+    const payload = await getter(limit);
+    if (!payload || typeof payload !== 'object') return payload;
+    const bootId = String(payload.server_boot_id || '').trim();
+    const startedAt = toEpochSeconds(payload.server_started_at);
+    const items = Array.isArray(payload.tasks) ? payload.tasks : [];
+
+    const prevBootId = runtimeBoot.bootId;
+    runtimeBoot.loaded = true;
+    runtimeBoot.bootId = bootId;
+    runtimeBoot.startedAt = startedAt;
+    if (prevBootId && bootId && prevBootId !== bootId) {
+      runtimeBoot.taskIds.clear();
+    }
+    items.forEach(item => {
+      const tid = String(item?.task_id || '').trim();
+      if (tid) runtimeBoot.taskIds.add(tid);
+    });
+    if (bootId) {
+      resetClearedStateForBoot(bootId);
+    }
+
+    const store = ensureStatusStore();
+    if (store) {
+      if (typeof store.prune === 'function') {
+        store.prune(entry => entry.category !== 'busy' && isSuppressedByBootOrClear(entry.task, entry.category, entry.key));
+      }
+      [...items].reverse().forEach(item => {
+        if (!item || typeof item !== 'object') return;
+        const matchedNode = findCanvasNodeForTask(item.task_id);
+        const nodeId = matchedNode?.id ? String(matchedNode.id) : '';
+        const explicitNodeTitle = String(matchedNode?.title || matchedNode?.alias || '').trim();
+        const seededTask = buildStatusTipTask({
+          ...item,
+          node_id: nodeId,
+          node_title: explicitNodeTitle || item.node_title || ''
+        });
+        const status = String(seededTask.status || 'idle');
+        const tone = DesktopState.isFailure(status) || status === 'interrupted'
+          ? 'error'
+          : (status === 'partial'
+            ? 'warning'
+            : (DesktopState.isSuccess(status) ? 'success' : 'info'));
+        const category = window.DesktopTaskStatusStore?.classifyCategory?.(status, tone) || 'info';
+        const identity = window.DesktopTaskStatusStore?.resolveIdentity?.(seededTask) || { key: '' };
+        if (isSuppressedByBootOrClear(seededTask, category, identity.key)) {
+          return;
+        }
+        const eventSec = extractTaskEventSeconds(seededTask);
+        store.upsert(seededTask, {
+          message: seededTask.display_error || seededTask.error || seededTask.progress_text || DesktopState.getStatusLabel(status),
+          tone,
+          seed: true,
+          updatedAt: eventSec > 0 ? Math.round(eventSec * 1000) : Date.now(),
+          isTipOpen: statusTipOpen
+        });
+      });
+      syncSelectedStatusFromStore({ renderBottom: true });
+      scheduleStatusTipPosition();
+      if (statusTipOpen) renderStatusTip();
+    }
+    return payload;
   }
 
   async function restoreBatchEntry(entry) {
@@ -2218,13 +2550,33 @@
       event.stopPropagation();
       const button = event.target?.closest?.('[data-status-filter]');
       if (!button || !statusStore) return;
-      statusStore.setFilter(button.dataset.statusFilter);
-      renderStatusTip();
+      switchStatusTipFilter(button.dataset.statusFilter);
+    });
+    els.deskStatusTipDetailEmpty?.addEventListener('click', event => {
+      event.stopPropagation();
+      const jumpButton = event.target?.closest?.('[data-status-jump]');
+      if (!jumpButton || !statusStore) return;
+      switchStatusTipFilter(jumpButton.dataset.statusJump);
     });
     els.deskStatusTipClearDone?.addEventListener('click', event => {
       event.stopPropagation();
       if (!statusStore) return;
-      statusStore.clearTerminal();
+      const activeFilter = statusStore.getFilter();
+      if (activeFilter === 'failed' || activeFilter === 'history') {
+        const nowSec = Date.now() / 1000;
+        const bucket = activeFilter === 'failed' ? (clearedState.failed ||= {}) : (clearedState.history ||= {});
+        statusStore.list(activeFilter).forEach(entry => {
+          const evSec = extractTaskEventSeconds(entry.task || {});
+          if (entry.taskId || evSec > 0) {
+            bucket[entry.key] = Math.max(nowSec, evSec);
+          }
+        });
+        if (!clearedState.bootId && runtimeBoot.bootId) {
+          clearedState.bootId = runtimeBoot.bootId;
+        }
+        saveClearedState();
+      }
+      statusStore.clearByFilter(activeFilter);
       syncSelectedStatusFromStore({ renderBottom: true });
       renderStatusTip();
     });
@@ -2374,6 +2726,8 @@
   function init() {
     taskUnregister.forEach(dispose => dispose());
     statusStore = window.DesktopTaskStatusStore?.create?.({ maxHistory: 20 }) || null;
+    runtimeBoot = { loaded: false, bootId: '', startedAt: 0, taskIds: new Set() };
+    clearedState = loadClearedState('');
     generationEventsCache.clear();
     generationEventsInflight.clear();
     const registry = DesktopCanvas.getTaskRegistry();
@@ -2389,7 +2743,9 @@
     bindStatusDockLayout();
     const defaultOutput = DesktopState.state.outputs?.[DEFAULT_RESULT_NODE_ID];
     if (defaultOutput?.taskId && outputHasVisibleState(defaultOutput)) {
-      applyPersistedOutputSnapshot(DEFAULT_RESULT_NODE_ID, defaultOutput);
+      applyPersistedOutputSnapshot(DEFAULT_RESULT_NODE_ID, defaultOutput, {
+        skipStatusStore: !DesktopState.isInFlight(defaultOutput.status)
+      });
     } else {
       resetOutput({ keepTaskId: true });
     }
@@ -2431,6 +2787,7 @@
     pollTask,
     restoreLastTask,
     restoreActiveTasks,
+    loadRuntimeRecentTasks,
     stopPolling,
     showError,
     showTransientMessage,

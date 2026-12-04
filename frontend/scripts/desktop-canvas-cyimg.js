@@ -162,6 +162,7 @@
     async function run(id) {
       const s=sessions.get(id);if(!s||s.pending||M.active(s.node.status))return;
       s.progressStartedAt=Date.now();
+      let enteredSubmit=false;
       try {
         if(!catalog)await loadCatalog();
         if(!catalog.api_key_configured)throw new Error('请先在设置中填写绘栾 API Key');
@@ -169,7 +170,7 @@
         const texts=getTextNodes(s.id).map(node=>materializeText(node)).filter(Boolean);
         const prompt=texts.map(v=>String(v||'').trim()).filter(Boolean).join('\n\n');
         if(!prompt)throw new Error('请连接含有提示词的文本节点');
-        s.pending=true;s.node.status='submitting';s.notice='';paint(s);feedback(s,'上传素材并提交任务');
+        enteredSubmit=true;s.pending=true;s.epoch=(s.epoch||0)+1;clearTimeout(s.timer);s.node.jobId='';s.job=null;s.node.status='submitting';s.notice='';paint(s);feedback(s,'上传素材并提交任务');
         const tokens=await uploadSources(s,item);
         if(!live(s))return;
         const parameters={};for(const field of item.fields)if(!['image','video','audio'].includes(field.type))parameters[field.name]=valueFor(s.node,field);
@@ -177,8 +178,8 @@
           image_upload_tokens:tokens.image,video_upload_tokens:tokens.video,audio_upload_tokens:tokens.audio,
           telegram_enabled:s.node.telegramEnabled});
         if(!live(s))return;
-        s.node.jobId=reply.task_id;s.node.resultJobId='';s.node.status=reply.status||'queued';saveState();
-      } catch(error){if(live(s)){s.node.status='failed';s.notice=error.message;feedback(s,error.message,'error');}}
+        s.node.jobId=reply.task_id;s.node.resultJobId='';s.node.status=reply.status||'queued';feedback(s,'任务已提交，等待执行');saveState();
+      } catch(error){if(live(s)){if(!enteredSubmit){s.epoch=(s.epoch||0)+1;clearTimeout(s.timer);s.node.jobId='';s.job=null;}s.node.status='failed';s.notice=error.message;feedback(s,error.message,'error');}}
       finally {if(live(s)){s.pending=false;paint(s);saveState();if(s.node.jobId && M.active(s.node.status))poll(s);}}
     }
     function mount(node) {
@@ -216,7 +217,7 @@
       Promise.resolve(catalogPromise).catch(()=>{}).then(loadCatalog).catch(()=>{});
     });
     return Object.freeze({nodeHtml,reconcile,dispose,disposeAll,run,graphChanged,
-      showStatus:id=>{const s=sessions.get(id);if(s&&(s.job||s.notice))feedback(s,s.notice||'');},
+      showStatus:id=>{const s=sessions.get(id);if(!s)return;if(s.pending){feedback(s,s.notice||'上传素材并提交任务');return;}if(s.job||s.notice)feedback(s,s.notice||'');},
       connections:{targets:M.targets,policy:M.policy,changed:connected,removed:graphChanged}});
   }
   window.DesktopCanvasCyimg=Object.freeze({create});

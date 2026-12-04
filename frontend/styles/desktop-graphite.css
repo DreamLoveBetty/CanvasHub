@@ -1065,8 +1065,7 @@ body.desk-app[data-desk-style="graphite"][data-theme] {
   .desk-gallery-file__actions button[data-gallery-file-send],
   .desk-gallery-set__actions button:is([data-asset-set-open], [data-asset-set-compare], [data-asset-set-layout]),
   .desk-gallery-set-detail__actions button:is([data-set-detail-apply], [data-set-detail-compare], [data-set-detail-layout]),
-  .desk-gallery-set-asset__actions button[data-set-select][aria-pressed="true"],
-  .desk-gallery-video__actions button[data-gallery-video-canvas]
+  .desk-gallery-set-asset__actions button[data-set-select][aria-pressed="true"]
 ) {
   color: var(--desk-graphite-primary-ink);
   background: var(--desk-graphite-primary);
@@ -1082,8 +1081,7 @@ body.desk-app[data-desk-style="graphite"][data-theme] {
   .desk-gallery-file__actions button[data-gallery-file-send],
   .desk-gallery-set__actions button:is([data-asset-set-open], [data-asset-set-compare], [data-asset-set-layout]),
   .desk-gallery-set-detail__actions button:is([data-set-detail-apply], [data-set-detail-compare], [data-set-detail-layout]),
-  .desk-gallery-set-asset__actions button[data-set-select][aria-pressed="true"],
-  .desk-gallery-video__actions button[data-gallery-video-canvas]
+  .desk-gallery-set-asset__actions button[data-set-select][aria-pressed="true"]
 ):hover:not(:disabled) {
   color: var(--desk-graphite-primary-ink);
   background: var(--desk-graphite-primary-hover);
@@ -1155,7 +1153,6 @@ body.desk-app[data-desk-style="graphite"][data-theme] {
   .desk-gallery-set__actions button:is([data-asset-set-open], [data-asset-set-compare], [data-asset-set-layout]),
   .desk-gallery-set-detail__actions button:is([data-set-detail-apply], [data-set-detail-compare], [data-set-detail-layout]),
   .desk-gallery-set-asset__actions button[data-set-select][aria-pressed="true"],
-  .desk-gallery-video__actions button[data-gallery-video-canvas],
   #deskGalleryDeleteBtn,
   .desk-gallery-file__actions button[data-gallery-file-delete],
   .desk-gallery-set__actions button[data-asset-set-delete],

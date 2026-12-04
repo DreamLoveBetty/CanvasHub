@@ -145,6 +145,11 @@ body.desk-app .desk-easycolab-h3__body label.desk-easycolab-h3__check {
   gap: 8px;
   color: var(--desk-node-ink);
 }
+body.desk-app .desk-easycolab-h3__audio-hint {
+  color: var(--desk-node-muted-ink);
+  font-size: var(--desk-font-size-micro);
+  line-height: 1.45;
+}
 body.desk-app .desk-easycolab-h3__inputs {
   padding-top: 8px;
   border-top: 1px solid var(--desk-color-border-faint);

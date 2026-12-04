@@ -96,7 +96,7 @@ from .app_config import (
     save_app_settings,
     update_app_settings_section,
 )
-from .database import init_db, create_task, update_task, update_task_status, update_task_fields, get_task, get_all_tasks, delete_task, restore_task_snapshot, fail_stale_processing_tasks, fail_orphaned_queued_generation_tasks, recent_task_durations
+from .database import init_db, create_task, update_task, update_task_status, update_task_fields, get_task, get_all_tasks, get_recent_runtime_tasks, delete_task, restore_task_snapshot, fail_stale_processing_tasks, fail_orphaned_queued_generation_tasks, recent_task_durations
 from .generation_tracking import (
     finish_generation_run,
     get_generation_events,
@@ -191,6 +191,7 @@ from .routes.history_routes import handle_history as _handle_history
 from .routes.task_routes import (
     handle_generation_events as _handle_generation_events,
     handle_generation_runs as _handle_generation_runs,
+    handle_runtime_recent_tasks as _handle_runtime_recent_tasks,
     handle_status as _handle_status,
 )
 from .routes.editable_routes import (
@@ -217,6 +218,7 @@ from .services.history_query import (
     load_legacy_history_tasks as _query_legacy_history_tasks,
 )
 from .services.layout_publish import publish_layout_draft as _publish_layout_draft
+from .services.runtime_tasks import RuntimeTaskTracker
 from .routes.layout_routes import (
     handle_layout_draft_get as _handle_layout_draft_get,
     handle_layout_draft_list as _handle_layout_draft_list,
@@ -2125,6 +2127,13 @@ def _delete_archive_videos(paths):
     )
 
 
+def _reveal_archive_video(public_path):
+    return _domain_services_archive_video_actions.reveal_archive_video(
+        public_path,
+        resolve_video=_resolve_archive_video_file,
+    )
+
+
 def _resolve_download_image(filename):
     """Compatibility wrapper for history original-image export."""
     return _domain_services_media_lookup._resolve_download_image(filename, _resolve_download_file=_resolve_download_file)
@@ -2561,7 +2570,8 @@ _EASYCOLAB_H3_SERVICE = EasyColabH3Service(
     update_task_fields=update_task_fields, daily_output_dir=daily_output_dir,
     write_prompt_sidecar=write_obsidian_prompt_sidecar,
     send_document=send_tg_document, probe_video_metadata=_probe_archive_video_metadata,
-    colab_runtime=_COLAB_RUNTIME_MANAGER)
+    colab_runtime=_COLAB_RUNTIME_MANAGER,
+    ref_audio_dir=APP_DATA_DIR / 'data' / 'easycolab-h3' / 'ref-audio')
 _EASYCOLAB_H3_ROUTES = create_easycolab_h3_router(_EASYCOLAB_H3_SERVICE)
 _KREA2_SERVICE = Krea2Service(
     APP_DATA_DIR / 'data' / 'krea2', APP_DATA_DIR / 'components' / 'krea2',
@@ -2685,6 +2695,32 @@ _KANDINSKY_SR_ROUTES = create_kandinsky_sr_router(
 )
 _VIDEO_TRANSCRIBE_SERVICE = VideoTranscribeService(compose=_VIDEO_COMPOSE_SERVICE, asr=_ASR_SERVICE)
 _VIDEO_EDIT_ROUTES = create_video_edit_router(_VIDEO_EDIT_SERVICE, _VIDEO_COMPOSE_SERVICE, _VIDEO_TRANSCRIBE_SERVICE)
+_RUNTIME_TASK_TRACKER = RuntimeTaskTracker()
+
+
+def _runtime_domain_sources():
+    return {
+        'music': lambda: _AUDIO_SERVICE.store.list(),
+        'video_understand': lambda: _VIDEO_UNDERSTAND_SERVICE.store.recent(),
+        'video_control': lambda: _VIDEO_CONTROL_SERVICE.store.recent(),
+        'video_compose': lambda: _VIDEO_COMPOSE_SERVICE.store.recent(),
+    }
+
+
+def _mark_runtime_server_booted():
+    return _RUNTIME_TASK_TRACKER.mark_booted(
+        query_main_tasks=get_recent_runtime_tasks,
+        domain_sources=_runtime_domain_sources(),
+    )
+
+
+def _collect_runtime_recent_tasks(limit=20):
+    return _RUNTIME_TASK_TRACKER.collect_recent(
+        query_main_tasks=get_recent_runtime_tasks,
+        format_main_task=_status_response_task,
+        domain_sources=_runtime_domain_sources(),
+        limit=limit,
+    )
 
 _MIGRATED_ROUTES = ProtectedRouter({
     ("GET", "/api/history"): lambda handler: handler.handle_history(),
@@ -3032,6 +3068,10 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
                 return
             batch_id = urllib.parse.unquote(path.split('/')[-1])
             self.handle_batch_status(batch_id)
+        elif path == '/api/tasks/runtime_recent':
+            if not self.require_auth():
+                return
+            self.handle_runtime_recent_tasks(parsed)
         elif path.startswith('/api/status/'):
             if not self.require_auth():
                 return
@@ -3443,6 +3483,10 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             if not self.require_auth():
                 return
             self.handle_asset_video_delete()
+        elif path == '/api/assets/videos/reveal':
+            if not self.require_auth():
+                return
+            self.handle_asset_video_reveal()
         elif path == '/api/assets/sets':
             if not self.require_auth():
                 return
@@ -3742,6 +3786,13 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
             missing_task_payload=_missing_task_payload, status_response_task=_status_response_task,
         )
 
+    def handle_runtime_recent_tasks(self, parsed):
+        """返回当前服务启动周期内运行中与最近完成的运行时任务列表。"""
+        return _handle_runtime_recent_tasks(
+            self, parsed, page_int=_history_page_int,
+            collect_recent_tasks=_collect_runtime_recent_tasks,
+        )
+
     def handle_generation_runs(self, parsed, task_id):
         """返回任务的 generation runs。"""
         return _handle_generation_runs(
@@ -3772,6 +3823,10 @@ class RequestHandler(http.server.SimpleHTTPRequestHandler):
     def handle_asset_video_delete(self):
         """把归档视频及其侧车移入废纸篓，可用 /api/assets/undo-delete 撤销。"""
         return _domain_routes_media_routes.handle_asset_video_delete(self, delete_videos=_delete_archive_videos)
+
+    def handle_asset_video_reveal(self):
+        """在系统文件管理器中打开归档视频所在存储目录。"""
+        return _domain_routes_media_routes.handle_asset_video_reveal(self, reveal_video=_reveal_archive_video)
 
     def handle_asset_detail(self, parsed):
         """按 id 返回单个资产的完整字段（瘦身列表的详情补全）。"""
@@ -4586,6 +4641,7 @@ def run_server():
         recover_qwen21_tasks=_QWEN21_SERVICE.recover,
         recover_moss_tasks=_MOSS_SERVICE.recover,
         run_extension_startup_hooks=_LOCAL_EXTENSIONS.run_startup_hooks,
+        mark_server_booted=_mark_runtime_server_booted,
         init_prompt_source_store=init_prompt_source_store, socketserver=socketserver,
     )
 

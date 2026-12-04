@@ -48,3 +48,13 @@ def handle_generation_events(handler, parsed, run_id, *, page_int, get_run, get_
         })
     except Exception as e:
         handler.send_json({'error': str(e)}, 500)
+
+
+def handle_runtime_recent_tasks(handler, parsed, *, page_int, collect_recent_tasks):
+    """返回当前服务启动周期内运行中与最近完成的运行时任务列表。"""
+    try:
+        query = urllib.parse.parse_qs(parsed.query or '')
+        limit = page_int((query.get('limit') or ['20'])[0], 20, minimum=1, maximum=100)
+        handler.send_json(collect_recent_tasks(limit=limit))
+    except Exception as e:
+        handler.send_json({'error': str(e)}, 500)

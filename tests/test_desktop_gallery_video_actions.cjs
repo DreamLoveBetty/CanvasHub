@@ -56,3 +56,32 @@ test('video page hides the basket and sets keep tools image-only', () => {
   assert.match(history, /function setImageAssets\(assets\)/);
   assert.match(history, /window\.open\(mediaUrl\(asset\.videoUrl\), '_blank', 'noopener'\)/);
 });
+
+test('expanded video adds left-aligned reveal directory button before To Canvas', () => {
+  const videos = read('frontend/scripts/desktop-gallery-videos.js');
+  const actionsStart = videos.indexOf('<div class="desk-gallery-video__actions">');
+  const actionsEnd = videos.indexOf('</div>', actionsStart);
+  const actionsHtml = videos.slice(actionsStart, actionsEnd);
+  assert.ok(actionsHtml.includes('data-gallery-video-reveal'), 'missing reveal button in video actions');
+  assert.ok(
+    actionsHtml.indexOf('data-gallery-video-reveal') < actionsHtml.indexOf('data-gallery-video-canvas'),
+    'reveal button should appear before To Canvas'
+  );
+  assert.match(videos, /DesktopApi\.revealVideoAsset\(video\.path\)/);
+  assert.match(videos, /bindGalleryVideoAction\('\[data-gallery-video-reveal\]', 'galleryVideoReveal', revealGalleryVideo\)/);
+
+  const api = read('frontend/scripts/desktop-api.js');
+  assert.match(api, /'\/api\/assets\/videos\/reveal'/);
+  assert.match(api, /^\s+revealVideoAsset,$/m);
+
+  const geometry = read('frontend/styles/desktop-gallery-geometry.css');
+  assert.match(geometry, /\.desk-gallery-video__actions\s*\{[\s\S]*?flex-wrap:\s*nowrap;/);
+  assert.match(geometry, /\.desk-gallery-video__actions\s+button\[data-gallery-video-reveal\]\s*\{\s*margin-right:\s*auto;/);
+
+  for (const cssFile of ['frontend/styles/desktop-liquid.css', 'frontend/styles/desktop-controls.css', 'frontend/styles/desktop-graphite.css']) {
+    assert.doesNotMatch(read(cssFile), /\.desk-gallery-video__actions\s+button\[data-gallery-video-canvas\]/, cssFile);
+  }
+  for (const ambientCss of ['frontend/styles/desktop-ambient-controls.css', 'frontend/styles/desktop-control-material.css']) {
+    assert.doesNotMatch(read(ambientCss), /\.desk-gallery-video__actions/, ambientCss);
+  }
+});

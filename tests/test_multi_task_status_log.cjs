@@ -13,11 +13,12 @@ const deferred = () => {
   return { promise, resolve, reject };
 };
 
-function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
+function makeHarness({ getGenerationEvents, getRuntimeRecentTasks, getStatus, storageMap = null, nodes = {} } = {}) {
   const elements = new Map();
   const timers = new Map();
   const selectedCanvasNodes = [];
   const documentListeners = new Map();
+  const storage = storageMap || new Map();
   let timerSeq = 0;
 
   function makeClassList(initial = []) {
@@ -47,6 +48,7 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
         'deskStatusTipCount',
         'deskStatusTipTasks',
         'deskStatusTipTasksFoot',
+        'deskStatusTipDetailEmpty',
         'deskStatusTipClearDone',
         'deskStatusTipLocateBtn',
         'deskStatusTipReauthBtn'
@@ -85,9 +87,9 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
     };
   }
 
-  const filterButtons = ['all', 'active', 'failed'].map(key => {
+  const filterButtons = ['active', 'failed', 'history'].map(key => {
     const btn = makeElement('', { dataset: { statusFilter: key } });
-    btn.classList = makeClassList(key === 'all' ? ['is-active'] : []);
+    btn.classList = makeClassList(key === 'active' ? ['is-active'] : []);
     btn.closest = sel => (sel === '[data-status-filter]' ? btn : null);
     return btn;
   });
@@ -96,7 +98,8 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
     'deskOutputTitle', 'deskOutputStatus', 'deskInputOutputStatus', 'deskStatusMessage',
     'deskStatusBarStatus', 'deskHistoryPanel', 'deskStatusTip', 'deskStatusTipTitle',
     'deskStatusTipCount', 'deskStatusTipSubtitle', 'deskStatusTipTasks', 'deskStatusTipFilters',
-    'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipTasksFoot', 'deskStatusTipDisplay',
+    'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipTasksFoot', 'deskStatusTipDetailEmpty',
+    'deskStatusTipDisplay',
     'deskStatusTipMeta', 'deskStatusTipRaw', 'deskStatusTipLocateBtn', 'deskStatusTipReauthBtn',
     'deskStatusTipCopy', 'deskStatusTipClose', 'deskServiceStatus', 'deskSidecarStatus',
     'deskFallbackStatus', 'deskArchiveStatus', 'deskTelegramStatus', 'deskProgressPercent',
@@ -134,7 +137,11 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
     cancelAnimationFrame(id) { timers.delete(id); },
     addEventListener() {},
     removeEventListener() {},
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    localStorage: {
+      getItem: key => (storage.has(String(key)) ? storage.get(String(key)) : null),
+      setItem: (key, value) => { storage.set(String(key), String(value)); },
+      removeItem: key => { storage.delete(String(key)); }
+    },
     navigator: { clipboard: { writeText: async () => {} } },
     document: {
       getElementById: id => elements.get(id) || null,
@@ -176,7 +183,9 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
       generation: { cancel: async () => ({ status: 'canceled' }) },
       batch: { cancel: async () => ({}) }
     },
+    getStatus: getStatus || (async () => ({})),
     getChatgptPoolStatus: async () => ({ enabled: false }),
+    getRuntimeRecentTasks: getRuntimeRecentTasks || null,
     getGenerationEvents: getGenerationEvents || (async () => ({ events: [] }))
   };
   context.DesktopHistory = { loadHistory: async () => {} };
@@ -211,6 +220,13 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
       clickElement(elements.get('deskStatusTipFilters'), btn);
     },
     clickTaskRow,
+    clickEmptyJump: key => {
+      const html = elements.get('deskStatusTipDetailEmpty').innerHTML;
+      assert.ok(html.includes(`data-status-jump="${key}"`), `missing jump button ${key} in:\n${html}`);
+      const btn = makeElement('', { dataset: { statusJump: key } });
+      btn.closest = sel => (sel === '[data-status-jump]' ? btn : null);
+      clickElement(elements.get('deskStatusTipDetailEmpty'), btn);
+    },
     clickClearDone: () => clickElement(elements.get('deskStatusTipClearDone')),
     clickLocate: () => clickElement(elements.get('deskStatusTipLocateBtn')),
     flushFrames: () => {
@@ -227,7 +243,9 @@ function makeHarness({ getGenerationEvents, nodes = {} } = {}) {
     tipTitle: () => elements.get('deskStatusTipTitle').textContent,
     tipSubtitle: () => elements.get('deskStatusTipSubtitle').textContent,
     tipRaw: () => elements.get('deskStatusTipRaw').textContent,
-    tipListHtml: () => elements.get('deskStatusTipTaskList').innerHTML
+    tipListHtml: () => elements.get('deskStatusTipTaskList').innerHTML,
+    detailEmptyHtml: () => elements.get('deskStatusTipDetailEmpty').innerHTML,
+    filterText: key => filterButtons.find(b => b.dataset.statusFilter === key)?.textContent || ''
   };
 }
 
@@ -299,10 +317,20 @@ test('ComfyUI routine polls cannot overwrite a concurrent Gemini Web failure', (
   h.clickMessage();
   assert.equal(h.tip().dataset.multi, 'true');
   assert.equal(h.elements.get('deskStatusTipTasks').hidden, false);
+  assert.equal(h.filterText('active'), '运行 1');
+  assert.equal(h.filterText('failed'), '失败 1');
+  assert.equal(h.filterText('history'), '历史 0');
+  // Unread failure auto-lands on Failed tab so user immediately inspects the error.
   assert.equal(h.tipSubtitle(), '#edit_web_1');
   assert.match(h.tipRaw(), /APIError 1155/);
-  assert.ok(h.tipListHtml().includes('data-task-key="task:comfy_1"'));
   assert.ok(h.tipListHtml().includes('data-task-key="task:edit_web_1"'));
+  assert.ok(!h.tipListHtml().includes('data-task-key="task:comfy_1"'));
+
+  // Switching to Running tab shows only the active ComfyUI task.
+  h.clickFilter('active');
+  assert.equal(h.tipSubtitle(), '#comfy_1');
+  assert.ok(h.tipListHtml().includes('data-task-key="task:comfy_1"'));
+  assert.ok(!h.tipListHtml().includes('data-task-key="task:edit_web_1"'));
 });
 
 test('two concurrent running tasks aggregate count and do not ping-pong focus on poll updates', () => {
@@ -344,7 +372,7 @@ test('two concurrent running tasks aggregate count and do not ping-pong focus on
   assert.match(h.message(), /^运行 2｜任务 B 节点 27/);
 });
 
-test('filter, pin-on-click, locate-node, clear-terminal, and canvas node selection all work cleanly', () => {
+test('filter, pin-on-click, locate-node, clear-by-tab, and canvas node selection all work cleanly', () => {
   const h = makeHarness();
   h.context.DesktopResults.applyTask({
     task_id: 'comfy_1',
@@ -354,6 +382,12 @@ test('filter, pin-on-click, locate-node, clear-terminal, and canvas node selecti
     progress_text: 'ComfyUI 采样中 33%'
   }, 'comfy1');
   h.context.DesktopResults.applyTask({
+    task_id: 'hist_1',
+    type: 'gpt',
+    status: 'succeeded',
+    progress_text: 'GPT 已完成'
+  }, 'n_b');
+  h.context.DesktopResults.applyTask({
     task_id: 'edit_1',
     type: 'google-edit',
     status: 'failed',
@@ -362,24 +396,29 @@ test('filter, pin-on-click, locate-node, clear-terminal, and canvas node selecti
     params: { google_provider_route: 'google_web' }
   }, 'input');
 
+  // Unread failure auto-lands on failed tab
   h.clickMessage();
-  // Filter to active only
-  h.clickFilter('active');
-  assert.ok(h.tipListHtml().includes('task:comfy_1'));
-  assert.ok(!h.tipListHtml().includes('task:edit_1'));
-
-  // Filter to failed only
-  h.clickFilter('failed');
   assert.ok(h.tipListHtml().includes('task:edit_1'));
   assert.ok(!h.tipListHtml().includes('task:comfy_1'));
+  assert.equal(h.elements.get('deskStatusTipClearDone').hidden, false);
+  assert.equal(h.elements.get('deskStatusTipClearDone').textContent, '清理失败 (1)');
 
-  // Back to all and pin ComfyUI
-  h.clickFilter('all');
+  // History tab shows completed item with history clear button
+  h.clickFilter('history');
+  assert.ok(h.tipListHtml().includes('task:hist_1'));
+  assert.ok(!h.tipListHtml().includes('task:comfy_1'));
+  assert.equal(h.elements.get('deskStatusTipClearDone').textContent, '清空历史 (1)');
+
+  // Active tab hides clear button and lets us pin ComfyUI
+  h.clickFilter('active');
+  assert.equal(h.elements.get('deskStatusTipClearDone').hidden, true);
+  assert.ok(h.tipListHtml().includes('task:comfy_1'));
+  assert.ok(!h.tipListHtml().includes('task:edit_1'));
   h.clickTaskRow('task:comfy_1');
   assert.equal(h.tipSubtitle(), '#comfy_1');
   assert.equal(h.elements.get('deskStatusTipLocateBtn').hidden, false);
 
-  // While pinned in open popover, even a new failure on another task updates list without stealing detail!
+  // While viewing active tab in open popover, a new failure on another task updates counts/tab badge without stealing active detail!
   h.context.DesktopResults.applyTask({
     task_id: 'gpt_new_fail',
     type: 'gpt',
@@ -388,26 +427,21 @@ test('filter, pin-on-click, locate-node, clear-terminal, and canvas node selecti
     progress_text: 'GPT 任务 3 失败'
   }, 'n_a');
   assert.equal(h.tipSubtitle(), '#comfy_1');
-  assert.ok(h.tipListHtml().includes('task:gpt_new_fail'));
+  assert.equal(h.filterText('failed'), '失败 2');
+  assert.equal(h.elements.get('deskStatusTipCount').textContent, '运行 1 · 失败 2');
 
   // Locate node closes popover and selects canvas node
   h.clickLocate();
   assert.equal(h.tip().hidden, true);
   assert.deepEqual(h.selectedCanvasNodes, ['comfy1']);
 
-  // Clear terminal removes failed tasks while retaining active ComfyUI task
-  h.clickMessage();
-  h.clickClearDone();
-  assert.equal(h.elements.get('deskStatusTipTasks').hidden, true);
-  assert.equal(h.tipSubtitle(), '#comfy_1');
-  assert.equal(h.message(), 'ComfyUI 采样中 33%');
-
-  // Selecting another output node switches focus via taskRegistry.showStatus('n_a')
+  // Selecting another output node while closed updates bottom bar and focuses it when reopened
   h.taskRegistry.showStatus('n_a');
-  assert.equal(h.tipSubtitle(), '#gpt_new_fail');
   assert.match(h.message(), /Third task failed/);
+  h.clickMessage();
+  assert.equal(h.tipSubtitle(), '#gpt_new_fail');
 
-  // Extended domain registered on taskRegistry propagates explicitFocus on showStatus
+  // While open, showStatus on another domain switches directly to its tab & detail
   h.taskRegistry.register('music', {
     client: () => ({}),
     showStatus: id => {
@@ -426,6 +460,22 @@ test('filter, pin-on-click, locate-node, clear-terminal, and canvas node selecti
     }
   });
   h.taskRegistry.showStatus('music1');
+  assert.equal(h.tipSubtitle(), '#music_job_1');
+  assert.ok(h.tipListHtml().includes('task:music_job_1'));
+
+  // Switch to failed tab and clear only failed tasks
+  h.clickFilter('failed');
+  assert.equal(h.elements.get('deskStatusTipClearDone').textContent, '清理失败 (2)');
+  h.clickClearDone();
+  assert.equal(h.filterText('failed'), '失败 0');
+  assert.equal(h.tip().dataset.emptyView, 'true');
+
+  // Jump to history and clear history; active ComfyUI + music tasks remain running
+  h.clickEmptyJump('history');
+  assert.equal(h.elements.get('deskStatusTipClearDone').textContent, '清空历史 (1)');
+  h.clickClearDone();
+  assert.equal(h.filterText('history'), '历史 0');
+  h.clickEmptyJump('active');
   assert.equal(h.tipSubtitle(), '#music_job_1');
 });
 
@@ -481,8 +531,12 @@ test('desktop.html loads desktop-task-status-store before desktop-results and co
   const html = fs.readFileSync(path.join(root, 'frontend/desktop.html'), 'utf8');
   assert.ok(html.indexOf('scripts/desktop-task-status-store.js') > html.indexOf('scripts/desktop-file-results.js'));
   assert.ok(html.indexOf('scripts/desktop-task-status-store.js') < html.indexOf('scripts/desktop-results.js'));
-  for (const id of ['deskStatusTipCount', 'deskStatusTipTasks', 'deskStatusTipFilters', 'deskStatusTipTasksFoot', 'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipLocateBtn']) {
+  for (const id of ['deskStatusTipCount', 'deskStatusTipTasks', 'deskStatusTipFilters', 'deskStatusTipTasksFoot', 'deskStatusTipDetailEmpty', 'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipLocateBtn']) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id} in desktop.html`);
+  }
+  assert.ok(!html.includes('data-status-filter="all"'), 'legacy "all" tab should be removed');
+  for (const key of ['active', 'failed', 'history']) {
+    assert.ok(html.includes(`data-status-filter="${key}"`), `missing filter tab ${key} in desktop.html`);
   }
 });
 
@@ -505,7 +559,14 @@ test('multi-task popover uses 660px split layout, compact narrow fallback, count
   assert.equal(h.tip().style.width, '280px');
 
   h.context.DesktopResults.applyTask({
-    task_id: 'web_split_2',
+    task_id: 'comfy_split_2',
+    type: 'gpt',
+    status: 'processing',
+    progress: 22,
+    progress_text: 'GPT 队列处理中 22%'
+  }, 'n_a');
+  h.context.DesktopResults.applyTask({
+    task_id: 'web_split_3',
     type: 'google-edit',
     status: 'failed',
     error: 'Upstream 1155',
@@ -519,12 +580,12 @@ test('multi-task popover uses 660px split layout, compact narrow fallback, count
   assert.equal(h.tip().style.width, '660px');
   assert.equal(h.elements.get('deskStatusBarStatus').style['--desk-status-dock-width'], '400px');
   assert.equal(h.elements.get('deskStatusTipCount').hidden, false);
-  assert.equal(h.elements.get('deskStatusTipCount').textContent, '运行 1 · 失败 1');
+  assert.equal(h.elements.get('deskStatusTipCount').textContent, '运行 2 · 失败 1');
   assert.ok(h.tipListHtml().includes('data-progress="64"'));
   assert.ok(h.tipListHtml().includes('--task-progress:0.640'));
 
-  // ArrowDown moves selection from running task to failed task (list is ordered busy then error).
-  assert.equal(h.tipSubtitle(), '#web_split_2');
+  // ArrowUp/ArrowDown cycles across the two active tasks without leaving the active tab.
+  assert.equal(h.tipSubtitle(), '#comfy_split_2');
   for (const cb of taskList.listeners.keydown || []) {
     cb({ key: 'ArrowUp', preventDefault() {}, stopPropagation() {} });
   }
@@ -534,7 +595,7 @@ test('multi-task popover uses 660px split layout, compact narrow fallback, count
   // Narrow viewport falls back cleanly to compact stacked layout without crushing dock indicators.
   h.elements.get('deskStatusBarStatus').getBoundingClientRect = () => ({ left: 10, right: 510, top: 860, bottom: 896, width: 500, height: 36 });
   h.elements.get('deskHistoryPanel').hidden = true;
-  h.clickFilter('all');
+  h.clickFilter('active');
   h.flushFrames();
   assert.equal(h.tip().dataset.layout, 'compact');
   assert.equal(h.tip().style.width, '444px');
@@ -579,9 +640,286 @@ test('task list rows do not flex-shrink on overflow and long domain status_label
     }
   });
   h.clickMessage();
+  // Two succeeded tasks default to empty Running tab; jump to History to inspect rows.
+  assert.equal(h.tip().dataset.emptyView, 'true');
+  assert.equal(h.elements.get('deskStatusTipCount').hidden, true);
+  h.clickEmptyJump('history');
 
   const html = h.tipListHtml();
   assert.ok(html.includes('Colab · 7d7aab'), 'verbose status_label must not drop row title');
   assert.ok(!html.includes('Colab MiniMax H3 生成完成（云端已归档）'), 'verbose status_label must not be used directly as row badge');
   assert.ok(html.includes('>已完成<'), 'concise status label should be used as row badge');
+});
+
+test('restored history-only tasks default to active empty view, support quick jump, and open unread failures on Failed tab', () => {
+  const h = makeHarness();
+  for (let i = 1; i <= 8; i += 1) {
+    h.context.DesktopResults.applyTask({
+      task_id: `restored_${i}`,
+      type: i % 2 === 0 ? 'gpt' : 'comfy',
+      status: 'succeeded',
+      progress_text: `历史任务 ${i} 已完成`
+    }, `hist_node_${i}`);
+  }
+
+  h.clickMessage();
+  assert.equal(h.filterText('active'), '运行 0');
+  assert.equal(h.filterText('failed'), '失败 0');
+  assert.equal(h.filterText('history'), '历史 8');
+  assert.equal(h.elements.get('deskStatusTipCount').hidden, true);
+  assert.equal(h.elements.get('deskStatusTipClearDone').hidden, true);
+  assert.equal(h.tip().dataset.emptyView, 'true');
+  assert.equal(h.elements.get('deskStatusTipDetailEmpty').hidden, false);
+  assert.match(h.detailEmptyHtml(), /查看历史 \(8\)/);
+  assert.equal(h.tipSubtitle(), '当前无进行中的后台任务');
+
+  h.clickEmptyJump('history');
+  assert.equal(h.tip().dataset.emptyView, 'false');
+  assert.equal(h.elements.get('deskStatusTipDetailEmpty').hidden, true);
+  assert.equal(h.tipSubtitle(), '#restored_8');
+  assert.equal(h.elements.get('deskStatusTipClearDone').hidden, false);
+  assert.equal(h.elements.get('deskStatusTipClearDone').textContent, '清空历史 (8)');
+
+  // Unread failure lands automatically on Failed tab when reopened
+  h.elements.get('deskStatusTipClose').listeners.click[0]({ stopPropagation() {}, preventDefault() {} });
+  h.context.DesktopResults.applyTask({
+    task_id: 'new_fail_1',
+    type: 'google-edit',
+    status: 'failed',
+    error: 'Timeout',
+    progress_text: '请求超时'
+  }, 'input');
+
+  h.clickMessage();
+  assert.equal(h.tip().dataset.emptyView, 'false');
+  assert.equal(h.tipSubtitle(), '#new_fail_1');
+  assert.equal(h.elements.get('deskStatusTipCount').textContent, '失败 1');
+  assert.equal(h.elements.get('deskStatusTipClearDone').textContent, '清理失败 (1)');
+
+  // After failure was read, reopening returns cleanly to default Running empty view with both jumps
+  h.elements.get('deskStatusTipClose').listeners.click[0]({ stopPropagation() {}, preventDefault() {} });
+  h.clickMessage();
+  assert.equal(h.tip().dataset.emptyView, 'true');
+  assert.match(h.detailEmptyHtml(), /查看失败 \(1\)/);
+  assert.match(h.detailEmptyHtml(), /查看历史 \(8\)/);
+});
+
+test('DesktopState.getStatusLabel returns Chinese labels for submitting/running/cancelling/cancelled/partial/interrupted and task list badge does not show raw submitting', () => {
+  const h = makeHarness();
+  const state = h.context.DesktopState;
+  assert.equal(state.getStatusLabel('submitting'), '提交中');
+  assert.equal(state.getStatusLabel('running'), '运行中');
+  assert.equal(state.getStatusLabel('cancelling'), '停止中');
+  assert.equal(state.getStatusLabel('cancelled'), '已取消');
+  assert.equal(state.getStatusLabel('partial'), '部分完成');
+  assert.equal(state.getStatusLabel('interrupted'), '已中断');
+
+  h.taskRegistry.register('easycolab_h3', { client: () => ({}) });
+  h.taskRegistry.report('easycolab_h3', {
+    message: 'Colab · 图像生成 · 正在上传参考素材并提交任务',
+    tone: 'info',
+    task: {
+      node_id: 'ec1',
+      node_title: 'Colab · 图像生成 · ccba81',
+      status: 'submitting',
+      status_label: '正在上传参考素材并提交任务',
+      progress_text: '正在上传参考素材并提交任务'
+    }
+  });
+  h.taskRegistry.report('easycolab_h3', {
+    message: 'Colab · 图像生成 · MiniMax-H3-Image 生成中',
+    tone: 'info',
+    task: {
+      task_id: 'easycolab_h3_' + 'f'.repeat(32),
+      node_id: 'ec2',
+      node_title: 'Colab · 图像生成 · 864111',
+      status: 'processing',
+      progress: 81,
+      progress_text: 'MiniMax-H3-Image 生成中'
+    }
+  });
+
+  h.clickMessage();
+  const html = h.tipListHtml();
+  assert.ok(html.includes('>提交中<'), `expected submitting badge to render 提交中 in:\n${html}`);
+  assert.ok(!html.includes('>submitting<'), `raw submitting must not appear as badge in:\n${html}`);
+  assert.ok(html.includes('>81%<'), `expected 81% badge in:\n${html}`);
+});
+
+test('restoreActiveTasks does not seed terminal canvas outputs into statusStore, while keeping in-flight tasks', async () => {
+  const h = makeHarness({
+    getStatus: async id => (
+      id === 't_run_1'
+        ? { task_id: 't_run_1', type: 'comfy', status: 'processing', progress: 42, progress_text: '采样中 42%' }
+        : { task_id: 't_done_1', type: 'gpt', status: 'succeeded', progress: 100, progress_text: 'GPT 完成', result_files: ['a.png'], image_paths: ['/gpt_outputs/a.png'] }
+    )
+  });
+  h.context.DesktopState.state.outputs.comfy1 = {
+    taskId: 't_run_1',
+    type: 'comfy',
+    status: 'processing',
+    progressText: '采样中'
+  };
+  h.context.DesktopState.state.outputs.n_b = {
+    taskId: 't_done_1',
+    type: 'gpt',
+    status: 'succeeded',
+    progressText: 'GPT 完成',
+    files: ['a.png'],
+    imagePaths: ['/gpt_outputs/a.png'],
+    createdAt: 500,
+    finishedAt: 510
+  };
+
+  await h.context.DesktopResults.restoreActiveTasks();
+  assert.equal(h.context.DesktopState.state.outputs.n_b.status, 'succeeded');
+  assert.equal(h.context.DesktopState.state.outputs.n_b.imagePaths[0], '/gpt_outputs/a.png');
+
+  h.clickMessage();
+  assert.equal(h.tip().dataset.multi, 'false');
+  assert.equal(h.elements.get('deskStatusTipTasks').hidden, true);
+  assert.equal(h.tipSubtitle(), '#t_run_1');
+});
+
+test('loadRuntimeRecentTasks decouples status log from canvas nodes, prunes pre-boot domain polls, and persists boot-scoped clear watermarks', async () => {
+  const storage = new Map();
+  let runtimePayload = {
+    server_boot_id: 'boot_A',
+    server_started_at: 1000,
+    tasks: [
+      {
+        task_id: 'boot_deleted_ok',
+        task_domain: 'generation',
+        type: 'gpt',
+        status: 'succeeded',
+        progress_text: '本轮已完成（节点已删）',
+        node_title: 'GPT',
+        created_at: 1005,
+        finished_at: 1012
+      },
+      {
+        task_id: 'boot_fail_1',
+        task_domain: 'video_control',
+        type: 'video_control',
+        status: 'failed',
+        error: 'OOM',
+        progress_text: 'ReShot 失败',
+        node_title: 'ReShot 视频控制',
+        created_at: 1002,
+        finished_at: 1008
+      },
+      {
+        task_id: 'boot_fail_2',
+        task_domain: 'video_understand',
+        type: 'video_understand',
+        status: 'failed',
+        error: 'Timeout',
+        progress_text: '视频理解超时',
+        node_title: 'WeMM 视频理解',
+        created_at: 1003,
+        finished_at: 1009
+      }
+    ]
+  };
+
+  const h1 = makeHarness({
+    storageMap: storage,
+    getRuntimeRecentTasks: async () => runtimePayload
+  });
+  // Before loadRuntimeRecentTasks finishes, simulate a mounted domain controller reporting a pre-boot job
+  h1.taskRegistry.register('music', { client: () => ({}) });
+  h1.taskRegistry.report('music', {
+    message: '音乐生成 · 已完成',
+    tone: 'success',
+    task: {
+      task_id: 'old_preboot_music',
+      node_id: 'music1',
+      status: 'succeeded',
+      progress_text: '音乐生成 · 已完成',
+      created_at: 200,
+      finished_at: 250
+    }
+  });
+  h1.clickMessage();
+  assert.equal(h1.tip().dataset.multi, 'false');
+  assert.equal(h1.tipSubtitle(), '#old_preboot_music');
+
+  await h1.context.DesktopResults.loadRuntimeRecentTasks();
+  assert.equal(h1.tip().dataset.multi, 'true');
+  assert.equal(h1.filterText('active'), '运行 0');
+  assert.equal(h1.filterText('failed'), '失败 2');
+  assert.equal(h1.filterText('history'), '历史 1');
+  h1.clickFilter('history');
+  assert.equal(h1.tipListHtml().includes('old_preboot_music'), false);
+
+  // Clicking an old pre-boot canvas node must not resurrect pre-boot task back into statusStore
+  h1.context.DesktopState.state.outputs.comfy1 = {
+    taskId: 'old_canvas_comfy',
+    type: 'comfy',
+    status: 'succeeded',
+    progressText: '昨日完成',
+    files: ['old.png'],
+    imagePaths: ['/image/old.png'],
+    createdAt: 400,
+    finishedAt: 410
+  };
+  h1.taskRegistry.showStatus('comfy1');
+  assert.equal(h1.filterText('history'), '历史 1');
+
+  // Inspect boot_deleted_ok (deleted canvas node -> locate button hidden)
+  assert.ok(h1.tipListHtml().includes('task:boot_deleted_ok'));
+  assert.equal(h1.elements.get('deskStatusTipLocateBtn').hidden, true);
+
+  // Clear history (total drops 3 -> 2), then jump to failed (still multi=true with 2 failures) and clear failed
+  h1.clickClearDone();
+  assert.equal(h1.filterText('history'), '历史 0');
+  assert.equal(h1.tip().dataset.multi, 'true');
+  h1.clickEmptyJump('failed');
+  assert.equal(h1.elements.get('deskStatusTipClearDone').textContent, '清理失败 (2)');
+  h1.clickClearDone();
+  assert.equal(h1.tip().dataset.multi, 'false');
+  assert.equal(h1.message(), '就绪');
+
+  // Reload browser while server is still on boot_A -> cleared tasks stay suppressed
+  const h2 = makeHarness({
+    storageMap: storage,
+    getRuntimeRecentTasks: async () => runtimePayload
+  });
+  await h2.context.DesktopResults.loadRuntimeRecentTasks();
+  h2.clickMessage();
+  assert.equal(h2.tip().dataset.multi, 'false');
+  assert.equal(h2.message(), '就绪');
+  assert.ok(!h2.tipSubtitle().includes('boot_'));
+
+  // Server restarts on boot_B -> new boot tasks appear cleanly and clear watermarks reset
+  const bootBPayload = {
+    server_boot_id: 'boot_B',
+    server_started_at: 2000,
+    tasks: [
+      {
+        task_id: 'boot_b_ok',
+        task_domain: 'generation',
+        type: 'comfy',
+        status: 'succeeded',
+        progress_text: '新服务启动后的任务',
+        node_title: 'ComfyUI',
+        created_at: 2001,
+        finished_at: 2005
+      }
+    ]
+  };
+  const h3 = makeHarness({
+    storageMap: storage,
+    getRuntimeRecentTasks: async () => bootBPayload,
+    nodes: { comfy_new: { id: 'comfy_new', type: 'comfy' } }
+  });
+  h3.context.DesktopState.state.outputs.comfy_new = {
+    taskId: 'boot_b_ok',
+    status: 'succeeded'
+  };
+  await h3.context.DesktopResults.loadRuntimeRecentTasks();
+  h3.clickMessage();
+  assert.equal(h3.tip().dataset.multi, 'false');
+  assert.equal(h3.tipSubtitle(), '#boot_b_ok');
+  assert.equal(h3.elements.get('deskStatusTipLocateBtn').hidden, false);
 });

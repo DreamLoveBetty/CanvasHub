@@ -414,6 +414,51 @@ def patch_comfy_h3_video_prompt(api_prompt: Any) -> tuple[Any, bool]:
     return patched_prompt, True
 
 
+def ensure_motion_transfer_ref_images(
+    *,
+    pipeline_arch: str,
+    req_obj: Any,
+    ref_image_filenames: list[str] | tuple[str, ...] | None,
+    app_globals: dict[str, Any],
+    job_id: str = "",
+) -> list[str]:
+    """Save Ref2VA/TARA reference images missing from upstream app.py motion_transfer staging."""
+    existing = [str(name).strip() for name in (ref_image_filenames or []) if str(name).strip()]
+    if existing or req_obj is None:
+        return existing
+    task_mode = str(getattr(req_obj, "task_mode", "") or "").strip()
+    if str(pipeline_arch or "") != "comfy_h3_ref2va_tara" and task_mode != "motion_transfer":
+        return existing
+    raw_candidates = [item for item in (getattr(req_obj, "ref_images_base64", None) or []) if item][:9]
+    if not raw_candidates:
+        raw_candidates = [
+            item
+            for item in (getattr(req_obj, "first_frame_base64", None), getattr(req_obj, "last_frame_base64", None))
+            if item
+        ]
+    if not raw_candidates:
+        return existing
+    decode_b64 = app_globals.get("decode_base64_image")
+    if not callable(decode_b64):
+        return existing
+    resolve_paths = app_globals.get("_resolve_comfyui_persistence_paths")
+    if callable(resolve_paths):
+        comfy_root, _, _, _, _ = resolve_paths()
+    else:
+        comfy_root = "/content/ComfyUI"
+    input_dir = os.path.join(comfy_root, "input")
+    os.makedirs(input_dir, exist_ok=True)
+    safe_job = re.sub(r"[^A-Za-z0-9_-]", "", str(job_id or getattr(_ACTIVE_JOB_CTX, "job_id", "") or "tara")) or "tara"
+    saved: list[str] = []
+    for idx, b64_item in enumerate(raw_candidates[:9]):
+        img_obj = decode_b64(b64_item)
+        if img_obj is not None:
+            fn = f"easycolab_{safe_job}_tara_ref_{idx}.png"
+            img_obj.save(os.path.join(input_dir, fn))
+            saved.append(fn)
+    return saved
+
+
 def patch_comfy_h3_triprism_prompt(api_prompt: Any) -> tuple[Any, bool]:
     """Rewrite UNETLoader & KSamplerSelect nodes for TriPRISM 8-step BF16 execution."""
     if not isinstance(api_prompt, dict):
@@ -840,6 +885,18 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
             prev_req = getattr(_ACTIVE_JOB_CTX, "req", None)
             _ACTIVE_JOB_CTX.job_id = job_id
             _ACTIVE_JOB_CTX.req = req
+            if (
+                req is not None
+                and str(getattr(req, "task_mode", "") or "").strip() == "multiref"
+                and getattr(req, "ref_video_base64", None)
+                and not getattr(req, "ref_images_base64", None)
+                and not getattr(req, "first_frame_base64", None)
+                and not getattr(req, "last_frame_base64", None)
+                and not getattr(req, "ref_audio_base64", None)
+            ):
+                # Upstream app.py rejects multiref with only ref_video_base64; [""] passes validation
+                # while decode_base64_image("") returns None without creating dummy image inputs.
+                req.ref_images_base64 = [""]
             try:
                 return orig_run_async(job_id, req)
             finally:
@@ -1130,34 +1187,51 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         _wrapped_start_comfyui_core._canvashub_local_comfy_wrapped = True
         app_globals["start_comfyui_core"] = _wrapped_start_comfyui_core
 
-    def _ensure_sulphur3_corrector_loaded(base_url: str) -> None:
-        if _fetch_comfy_node_inputs(base_url, "LoadH3Corrector", json_request_fn, timeout=3.0) is not None:
+    def _ensure_comfy_custom_nodes_loaded(
+        base_url: str,
+        requirements: list[tuple[str, str | None, list[dict[str, Any]], list[str] | None]],
+    ) -> None:
+        missing_specs: list[dict[str, Any]] = []
+        extra_subdirs: list[str] = []
+        seen_names: set[str] = set()
+        packs_list = app_globals.get("COMFY_PRESET_WORKFLOW_PACKS") or []
+        for node_class, pack_id, fallback_specs, subdirs in requirements:
+            if _fetch_comfy_node_inputs(base_url, node_class, json_request_fn, timeout=3.0) is not None:
+                continue
+            print(f"[CanvasHub] 检测到 ComfyUI 缺少 {node_class} 节点，正在安装并热重载 ComfyUI 扩展...", flush=True)
+            pack_entry = next(
+                (p for p in packs_list if isinstance(p, dict) and pack_id and p.get("id") == pack_id),
+                None,
+            )
+            specs = list((pack_entry or {}).get("custom_nodes") or fallback_specs or [])
+            for item in specs:
+                key = str((item or {}).get("subdir") or (item or {}).get("name") or id(item))
+                if key not in seen_names:
+                    seen_names.add(key)
+                    missing_specs.append(item)
+            for sd in subdirs or []:
+                if sd not in extra_subdirs:
+                    extra_subdirs.append(sd)
+        if not missing_specs:
             return
-        print("[CanvasHub] 检测到 ComfyUI 缺少 LoadH3Corrector 节点，正在安装并热重载 ComfyUI 扩展...", flush=True)
         install_nodes_fn = app_globals.get("_install_comfy_pack_custom_nodes")
         resolve_paths = app_globals.get("_resolve_comfyui_persistence_paths")
-        packs_list = app_globals.get("COMFY_PRESET_WORKFLOW_PACKS") or []
-        s3_pack = next(
-            (p for p in packs_list if isinstance(p, dict) and p.get("id") == "minimax_h3_sulphur3"),
-            None,
-        )
-        custom_nodes_spec = (s3_pack or {}).get("custom_nodes") or []
-        if callable(install_nodes_fn) and callable(resolve_paths) and custom_nodes_spec:
+        if callable(install_nodes_fn) and callable(resolve_paths):
             try:
                 comfy_root, persist_root, mode, _label, _is_drive = resolve_paths()
-                install_nodes_fn(comfy_root, persist_root, custom_nodes_spec)
-                wire_dir = app_globals.get("_wire_comfyui_hybrid_models_dir")
-                if callable(wire_dir):
-                    get_nvme = app_globals.get("_get_comfy_nvme_models_root")
-                    nvme_root = get_nvme(mode) if callable(get_nvme) else None
-                    wire_dir(
-                        comfy_root,
-                        persist_root,
-                        nvme_root,
-                        extra_subdirs=["diffusion_models", "text_encoders", "vae", "h3_correctors"],
-                    )
+                install_nodes_fn(comfy_root, persist_root, missing_specs)
+                if extra_subdirs:
+                    wire_dir = app_globals.get("_wire_comfyui_hybrid_models_dir")
+                    if callable(wire_dir):
+                        get_nvme = app_globals.get("_get_comfy_nvme_models_root")
+                        nvme_root = get_nvme(mode) if callable(get_nvme) else None
+                        base_dirs = ["diffusion_models", "text_encoders", "vae"]
+                        for sd in extra_subdirs:
+                            if sd not in base_dirs:
+                                base_dirs.append(sd)
+                        wire_dir(comfy_root, persist_root, nvme_root, extra_subdirs=base_dirs)
             except Exception as exc:
-                print(f"[CanvasHub] 安装 ComfyUI-H3-Corrector 扩展失败: {exc}", flush=True)
+                print(f"[CanvasHub] 安装缺失 ComfyUI 扩展失败: {exc}", flush=True)
         start_comfy = app_globals.get("start_comfyui_core")
         if callable(start_comfy):
             ok_restart, msg_restart = start_comfy(unload_existing=False, force_restart=True)
@@ -1168,6 +1242,30 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
     if callable(orig_vid_builder) and not getattr(orig_vid_builder, "_canvashub_h3vid_patched", False):
 
         def _wrapped_build_comfy_h3_api_prompt_for_request(*args: Any, **kwargs: Any) -> Any:
+            req_obj = (
+                kwargs.get("req")
+                or (args[1] if len(args) > 1 else None)
+                or getattr(_ACTIVE_JOB_CTX, "req", None)
+            )
+            pipeline_arch = str(
+                kwargs.get("pipeline_arch") if "pipeline_arch" in kwargs else (args[0] if args else "") or ""
+            )
+            passed_refs = (
+                kwargs.get("ref_image_filenames")
+                if "ref_image_filenames" in kwargs
+                else (args[3] if len(args) > 3 else None)
+            )
+            saved_tara_refs = ensure_motion_transfer_ref_images(
+                pipeline_arch=pipeline_arch,
+                req_obj=req_obj,
+                ref_image_filenames=passed_refs,
+                app_globals=app_globals,
+            )
+            if saved_tara_refs and not passed_refs:
+                if "ref_image_filenames" in kwargs or len(args) <= 3:
+                    kwargs["ref_image_filenames"] = saved_tara_refs
+                else:
+                    args = (*args[:3], saved_tara_refs, *args[4:])
             prompt = orig_vid_builder(*args, **kwargs)
             prompt, patched = patch_comfy_h3_video_prompt(prompt)
             if patched:
@@ -1175,11 +1273,6 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                     "[CanvasHub] 已将无效节点 MiniMaxH3TextToVideo 自动修正为 ComfyUI 原生 MiniMaxH3ImageToVideo (t2va)",
                     flush=True,
                 )
-            req_obj = (
-                kwargs.get("req")
-                or (args[1] if len(args) > 1 else None)
-                or getattr(_ACTIVE_JOB_CTX, "req", None)
-            )
             target_model_id = str(getattr(req_obj, "model_id", "") or "").strip()
             if not target_model_id:
                 selected_id = str(app_globals.get("SELECTED_MODEL_ID") or "").strip()
@@ -1193,14 +1286,43 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 prompt, tri_patched = patch_comfy_h3_triprism_prompt(prompt)
                 if tri_patched:
                     print("[CanvasHub] 已将 ComfyUI 节点图切换为 TriPRISM BF16 主干 (euler 采样)", flush=True)
-            if isinstance(prompt, dict) and any(
-                isinstance(spec, dict) and spec.get("class_type") in ("LoadH3Corrector", "ApplyH3Corrector")
-                for spec in prompt.values()
-            ):
+            class_types = (
+                {spec.get("class_type") for spec in prompt.values() if isinstance(spec, dict)}
+                if isinstance(prompt, dict)
+                else set()
+            )
+            requirements: list[tuple[str, str | None, list[dict[str, Any]], list[str] | None]] = []
+            if {"LoadH3Corrector", "ApplyH3Corrector"} & class_types:
+                requirements.append(("LoadH3Corrector", "minimax_h3_sulphur3", [], ["h3_correctors"]))
+            if "BFSMiniMaxH3NativeTemporal" in class_types:
+                requirements.append((
+                    "BFSMiniMaxH3NativeTemporal",
+                    "minimax_h3_ref2va_tara",
+                    [{
+                        "type": "git",
+                        "name": "ComfyUI-BFSNodes",
+                        "url": "https://github.com/alisson-anjos/ComfyUI-BFSNodes.git",
+                        "subdir": "ComfyUI-BFSNodes",
+                    }],
+                    None,
+                ))
+            if "VHS_LoadVideo" in class_types:
+                requirements.append((
+                    "VHS_LoadVideo",
+                    None,
+                    [{
+                        "type": "git",
+                        "name": "ComfyUI-VideoHelperSuite",
+                        "url": "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git",
+                        "subdir": "ComfyUI-VideoHelperSuite",
+                    }],
+                    None,
+                ))
+            if requirements:
                 comfy_state = app_globals.get("COMFYUI_STATE")
                 local_port = comfy_state.get("local_port") if isinstance(comfy_state, dict) else None
                 comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
-                _ensure_sulphur3_corrector_loaded(f"http://127.0.0.1:{comfy_port}")
+                _ensure_comfy_custom_nodes_loaded(f"http://127.0.0.1:{comfy_port}", requirements)
             return prompt
 
         _wrapped_build_comfy_h3_api_prompt_for_request._canvashub_h3vid_patched = True

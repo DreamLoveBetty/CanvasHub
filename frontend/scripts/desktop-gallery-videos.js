@@ -321,6 +321,7 @@
               ? `<video controls playsinline preload="metadata" src="${escapeHtml(source)}"${poster ? ` poster="${escapeHtml(poster)}"` : ''} aria-label="播放 ${escapeHtml(video.mediaName)}"></video>`
               : '<div class="desk-gallery-video__missing">视频不可用</div>'}
             <div class="desk-gallery-video__actions">
+              ${video.path ? `<button type="button" data-gallery-video-reveal="${escapeHtml(video.id)}" title="打开存储目录">打开目录</button>` : ''}
               <button type="button" data-gallery-video-canvas="${escapeHtml(video.id)}"${source ? '' : ' disabled'}>到画布</button>
               ${source ? `<a href="${escapeHtml(source)}" target="_blank" rel="noopener">打开视频</a>` : ''}
               ${video.assetId ? `<button type="button" data-gallery-video-save-set="${escapeHtml(video.id)}">存候选集</button>
@@ -447,6 +448,14 @@
       await Promise.all([loadGalleryVideos(), result.set_updates ? reloadGallerySets() : null]);
     }
 
+    async function revealGalleryVideo(video) {
+      if (!video.path) throw new Error('视频缺少归档路径');
+      if (!DesktopApi.revealVideoAsset) throw new Error('打开目录接口尚未就绪');
+      const result = await DesktopApi.revealVideoAsset(video.path);
+      if (!result?.ok) throw new Error(result?.error || '打开存储目录失败');
+      DesktopResults.showTransientMessage(result.message || '已打开存储目录。');
+    }
+
     async function undoGalleryVideoDelete(button) {
       if (!lastVideoDeleteBatchIds.length) return;
       if (button) button.disabled = true;
@@ -515,6 +524,7 @@
       });
       bindGalleryVideoAction('[data-gallery-video-save-set]', 'galleryVideoSaveSet', saveGalleryVideoToSet);
       bindGalleryVideoAction('[data-gallery-video-hide]', 'galleryVideoHide', toggleGalleryVideoHidden);
+      bindGalleryVideoAction('[data-gallery-video-reveal]', 'galleryVideoReveal', revealGalleryVideo);
       bindGalleryVideoAction('[data-gallery-video-delete]', 'galleryVideoDelete', deleteGalleryVideo);
       els.deskGalleryGrid?.querySelectorAll('[data-gallery-video-copy-prompt]').forEach(button => {
         if (button.dataset.videoPromptBound === '1') return;

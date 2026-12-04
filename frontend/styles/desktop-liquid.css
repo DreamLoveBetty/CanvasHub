@@ -5845,14 +5845,19 @@ a.desk-pinterest-profile-home-link:hover {
 .desk-gallery-video__actions a,
 .desk-gallery-video__actions button {
   display: inline-flex;
+  flex: 0 0 auto;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   height: 25px;
-  padding: 0 9px;
+  padding: 0 7px;
   color: rgba(42, 56, 74, 0.88);
   font-size: var(--desk-font-size-caption);
   font-weight: var(--desk-font-weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
   text-decoration: none;
+  cursor: pointer;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.56)),
     rgba(255, 255, 255, 0.5);
@@ -5870,15 +5875,6 @@ a.desk-pinterest-profile-home-link:hover {
     linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.7)),
     rgba(255, 255, 255, 0.62);
   border-color: rgba(255, 255, 255, 0.88);
-}
-
-.desk-gallery-video__actions button[data-gallery-video-canvas] {
-  color: #fff;
-  background: var(--desk-jewel-gloss);
-  border-color: var(--desk-jewel-border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 6px 16px rgba(2, 31, 79, 0.2);
 }
 
 .desk-gallery-video__actions button:disabled {
@@ -6142,7 +6138,7 @@ a.desk-pinterest-profile-home-link:hover {
 
 .desk-gallery-video-detail__content {
   display: grid;
-  grid-template-columns: minmax(250px, 340px) minmax(0, 1fr);
+  grid-template-columns: minmax(380px, 410px) minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   min-width: 0;
@@ -6296,7 +6292,7 @@ a.desk-gallery-video-resource:hover {
 
 @media (min-width: 701px) and (max-width: 900px) {
   .desk-gallery-video-detail__content {
-    grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.2fr);
+    grid-template-columns: minmax(350px, 0.95fr) minmax(0, 1.05fr);
   }
 
   .desk-gallery-video-detail__media video {
@@ -10802,7 +10798,6 @@ body.desk-app[data-theme="dark"] .desk-gallery-card__image button[aria-pressed="
 body.desk-app[data-theme="dark"] .desk-gallery-card__select[aria-pressed="true"],
 body.desk-app[data-theme="dark"] .desk-gallery-inspector__actions .desk-button--primary,
 body.desk-app[data-theme="dark"] #deskGalleryCanvasBtn,
-body.desk-app[data-theme="dark"] .desk-gallery-video__actions button[data-gallery-video-canvas],
 body.desk-app[data-theme="dark"] .desk-gallery-set-asset__actions button[data-set-select][aria-pressed="true"] {
   color: #fff7f0;
   background:

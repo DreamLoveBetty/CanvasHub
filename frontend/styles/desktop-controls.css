@@ -230,7 +230,6 @@ body.desk-app[data-theme] .desk-settings .desk-settings-form__actions button:is(
   [data-chatgpt-pool-oauth-finish],
   [data-chatgpt-pool-import]
 ),
-body.desk-app[data-theme] .desk-gallery-video__actions button[data-gallery-video-canvas],
 body.desk-app[data-theme] .desk-file-preview-modal__actions #deskFilePreviewSendBtn {
   color: var(--desk-action-primary-ink);
   background: var(--desk-action-primary-gloss);
@@ -277,7 +276,6 @@ body.desk-app[data-theme] .desk-settings .desk-settings-form__actions button:is(
   [data-chatgpt-pool-oauth-finish],
   [data-chatgpt-pool-import]
 ):hover:not(:disabled),
-body.desk-app[data-theme] .desk-gallery-video__actions button[data-gallery-video-canvas]:hover:not(:disabled),
 body.desk-app[data-theme] .desk-file-preview-modal__actions #deskFilePreviewSendBtn:hover:not(:disabled) {
   color: var(--desk-action-primary-ink);
   background-image: var(--desk-action-primary-gloss-hover);
@@ -320,7 +318,6 @@ body.desk-app[data-theme] .desk-settings .desk-settings-form__actions button:is(
   [data-chatgpt-pool-oauth-finish],
   [data-chatgpt-pool-import]
 ):active:not(:disabled),
-body.desk-app[data-theme] .desk-gallery-video__actions button[data-gallery-video-canvas]:active:not(:disabled),
 body.desk-app[data-theme] .desk-file-preview-modal__actions #deskFilePreviewSendBtn:active:not(:disabled) {
   color: var(--desk-action-primary-ink);
   background-image: var(--desk-action-primary-gloss-active);
@@ -362,7 +359,6 @@ body.desk-app[data-theme] .desk-settings .desk-settings-form__actions button:is(
   [data-chatgpt-pool-oauth-finish],
   [data-chatgpt-pool-import]
 ):disabled,
-body.desk-app[data-theme] .desk-gallery-video__actions button[data-gallery-video-canvas]:disabled,
 body.desk-app[data-theme] .desk-file-preview-modal__actions #deskFilePreviewSendBtn:disabled {
   color: var(--desk-action-primary-disabled-ink);
   background: var(--desk-action-primary-gradient-disabled);

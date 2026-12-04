@@ -2204,6 +2204,98 @@ class ColabRoutesAndSettingsIntegrationTests(unittest.TestCase):
             self.assertRegex(msg_comfy, r"\d+(?:\.\d+)?\s*[KMGT]?B/s")
             self.assertIn("100%", msg_comfy)
 
+    def test_tara_motion_transfer_addon_stages_images_allows_video_only_multiref_and_installs_nodes(self):
+        from types import SimpleNamespace
+        from PIL import Image
+        from backend.colab_runtime import h3_image_comfy_addon as addon
+
+        tara_graph = {
+            "2": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0]}},
+            "29": {"class_type": "VHS_LoadVideo", "inputs": {"video": "guide.mp4"}},
+            "32": {"class_type": "BFSMiniMaxH3NativeTemporal", "inputs": {"model": ["2", 0], "strength": 2.0}},
+            "8": {"class_type": "MiniMaxH3ReferenceToVideo", "inputs": {"ref_videos.ref_video_0": ["29", 0]}},
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            has_nodes = {"BFSMiniMaxH3NativeTemporal": False, "VHS_LoadVideo": False}
+            install_calls = []
+            restart_calls = []
+            seen_refs = []
+            seen_async_reqs = []
+
+            def fake_json_req(url, payload=None, timeout=5.0):
+                for cls_name, loaded in has_nodes.items():
+                    if f"/object_info/{cls_name}" in url:
+                        return {cls_name: {"input": {"required": {}}}} if loaded else {}
+                return {}
+
+            def fake_start_comfy(unload_existing=False, force_restart=False):
+                restart_calls.append((unload_existing, force_restart))
+                has_nodes["BFSMiniMaxH3NativeTemporal"] = True
+                has_nodes["VHS_LoadVideo"] = True
+                return True, "ok"
+
+            def fake_vid_builder(*args, **kwargs):
+                seen_refs.append(list(kwargs.get("ref_image_filenames") or []))
+                return {k: {**v, "inputs": dict(v.get("inputs") or {})} for k, v in tara_graph.items()}
+
+            app_globals = {
+                "COMFY_BACKEND": 28188,
+                "COMFYUI_STATE": {"local_port": 28188, "is_running": True},
+                "MODEL_CATALOG": {},
+                "COMFY_PRESET_WORKFLOW_PACKS": [
+                    {
+                        "id": "minimax_h3_ref2va_tara",
+                        "models": [],
+                        "workflows": [],
+                        "custom_nodes": [{"type": "git", "name": "ComfyUI-BFSNodes", "url": "https://example.invalid/bfs.git", "subdir": "ComfyUI-BFSNodes"}],
+                    }
+                ],
+                "_comfy_api_json_request": fake_json_req,
+                "start_comfyui_core": fake_start_comfy,
+                "_install_comfy_pack_custom_nodes": lambda c, p, specs: install_calls.append(list(specs)) or True,
+                "_resolve_comfyui_persistence_paths": lambda: (tmp, tmp, "local_only", "SSD", False),
+                "decode_base64_image": lambda raw: Image.new("RGB", (8, 8)) if raw else None,
+                "_build_comfy_h3_api_prompt_for_request": fake_vid_builder,
+                "_run_async_generation_job": lambda jid, r: seen_async_reqs.append((jid, list(r.ref_images_base64 or []))),
+            }
+            self.assertTrue(addon.install_comfy_h3_image_addon(app_globals))
+
+            # 1) Video-only multiref request gets [""] sentinel so upstream validation passes cleanly.
+            video_only_req = SimpleNamespace(
+                model_id="minimax_h3_10eros_max",
+                task_mode="multiref",
+                ref_video_base64="VklERU8=",
+                ref_images_base64=None,
+                first_frame_base64=None,
+                last_frame_base64=None,
+                ref_audio_base64=None,
+            )
+            app_globals["_run_async_generation_job"]("job_vonly", video_only_req)
+            self.assertEqual(seen_async_reqs[-1], ("job_vonly", [""]))
+
+            # 2) motion_transfer with empty ref_image_filenames saves req.ref_images_base64 into input_dir
+            # and installs both ComfyUI-BFSNodes and ComfyUI-VideoHelperSuite in a single restart.
+            tara_req = SimpleNamespace(
+                model_id="minimax_h3_ref2va_tara",
+                task_mode="motion_transfer",
+                ref_images_base64=["QUFBQQ=="],
+                first_frame_base64=None,
+                last_frame_base64=None,
+            )
+            app_globals["_build_comfy_h3_api_prompt_for_request"](
+                pipeline_arch="comfy_h3_ref2va_tara",
+                req=tara_req,
+                ref_image_filenames=[],
+            )
+            self.assertEqual(len(seen_refs), 1)
+            self.assertEqual(len(seen_refs[0]), 1)
+            self.assertTrue((Path(tmp) / "input" / seen_refs[0][0]).is_file())
+            self.assertEqual(len(install_calls), 1)
+            installed_names = {item["name"] for item in install_calls[0]}
+            self.assertEqual(installed_names, {"ComfyUI-BFSNodes", "ComfyUI-VideoHelperSuite"})
+            self.assertEqual(restart_calls, [(False, True)])
+
 
 if __name__ == "__main__":
     unittest.main()

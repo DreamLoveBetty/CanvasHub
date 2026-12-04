@@ -29,7 +29,7 @@
     const url = new URL(raw, location.href);
     if (url.origin === location.origin) return api.blob(url.pathname + url.search);
     if (kind === 'image') return (await DesktopApi.importImageUrl(url.href)).blob;
-    throw new Error('外部音频请先导入到画布');
+    throw new Error(kind === 'video' ? '外部视频请先导入到画布' : '外部音频请先导入到画布');
   }
 
   let client;

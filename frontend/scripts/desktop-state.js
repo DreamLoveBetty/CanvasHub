@@ -23,15 +23,21 @@
 
   const statusLabels = {
     idle: '空闲',
+    submitting: '提交中',
     queued: '排队中',
     preparing: '准备中',
     processing: '生成中',
+    running: '运行中',
+    cancelling: '停止中',
     fallback_running: '托底中',
     succeeded: '已完成',
     success: '已完成',
     succeeded_no_telegram: '已保存',
     canceled: '已取消',
+    cancelled: '已取消',
+    partial: '部分完成',
     failed: '失败',
+    interrupted: '已中断',
     telegram_failed: '已生成，未发送'
   };
 

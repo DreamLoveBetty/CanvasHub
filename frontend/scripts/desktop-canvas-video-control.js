@@ -16,6 +16,7 @@
         task_id:job?.id || '',node_id:s.id,node_title:`ReShot 视频控制 · ${s.id.slice(-6)}`,operation_label:'视频控制',
         status:state==='running'?'processing':state==='cancelled'?'canceled':state,status_label:label,
         provider_route:'reshot_local',detail_title:'视频控制日志',stage:summary,progress_text:summary,
+        created_at:job?.created_at || 0,updated_at:job?.updated_at || job?.finished_at || job?.created_at || 0,finished_at:job?.finished_at || 0,
         raw_detail:JSON.stringify({engine:'ReShot',control:job?.spec?.control || s.node.control,status:state,stage:job?.stage || summary,message:error || job?.progress_message || label,events:job?.events || []},null,2)+(error || job?.error ? '\n\n'+(error || job.error):'') }};
       const key=JSON.stringify(value); if (!force && key===s.lastFeedback) return;
       s.lastFeedback=key; reportStatus(value); if(error) paint(s);

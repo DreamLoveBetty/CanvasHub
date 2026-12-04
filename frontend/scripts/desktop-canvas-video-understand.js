@@ -82,6 +82,9 @@
           detail_title: '视频理解日志',
           stage: summary,
           progress_text: summary,
+          created_at: job?.created_at || 0,
+          updated_at: job?.updated_at || job?.finished_at || job?.created_at || 0,
+          finished_at: job?.finished_at || 0,
           raw_detail: JSON.stringify(
             {
               mode: job?.spec?.mode || s.node.mode,

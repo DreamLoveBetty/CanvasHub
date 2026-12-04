@@ -70,3 +70,142 @@ test('认证 API 适配不携带 Key；桌面资源顺序和缓存版本已更�
   assert.match(read('desktop-settings.js'),/desktop:cyimg-settings-updated/);
   assert.match(read('desktop-canvas-cyimg.js'),/addEventListener\('desktop:cyimg-settings-updated'/);
 });
+
+test('同一绘栾节点重复提交会清理旧 jobId/s.job，showStatus 不回退旧结果，且晋升新 task_id', async () => {
+  const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+  const makeDeferred = () => {
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    return { promise, resolve };
+  };
+  const makeEl = () => ({
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    checked: false,
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    addEventListener() {}
+  });
+  const elMap = new Map();
+  const getEl = id => {
+    if (!elMap.has(id)) {
+      const map = {
+        '[data-cyimg-model]': makeEl(),
+        '[data-cyimg-fields]': makeEl(),
+        '[data-cyimg-status]': makeEl(),
+        '[data-cyimg-run]': makeEl(),
+        '[data-cyimg-resend]': makeEl(),
+        '[data-cyimg-source-hint]': makeEl(),
+        '[data-cyimg-credit]': makeEl(),
+        '[data-cyimg-progress]': makeEl(),
+        '[data-cyimg-bar]': makeEl(),
+        '[data-cyimg-stage]': makeEl(),
+        '[data-cyimg-percent]': makeEl()
+      };
+      elMap.set(id, { ...makeEl(), querySelector: sel => map[sel] || makeEl() });
+    }
+    return elMap.get(id);
+  };
+
+  const T1 = 'cyimg_' + '1'.repeat(32);
+  const T2 = 'cyimg_' + '2'.repeat(32);
+  const nodes = {
+    txt: { id: 'txt', type: 'text', content: 'neon cyberpunk cat' },
+    cy: { id: 'cy', type: 'cyimg_image', modelId: 'synthetic', parameters: {}, status: 'idle' }
+  };
+  const edges = [{ id: 'e1', from: 'txt', to: 'cy' }];
+
+  const sandbox = {
+    AbortController: class AbortController {
+      constructor() { this.signal = {}; }
+      abort() {}
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('desktop-tasks.js'), sandbox);
+  vm.runInContext(read('desktop-task-status-store.js'), sandbox);
+  vm.runInContext(read('desktop-cyimg-model.js'), sandbox);
+  vm.runInContext(read('desktop-canvas-cyimg.js'), sandbox);
+
+  const store = sandbox.window.DesktopTaskStatusStore.create({ maxHistory: 20 });
+  const registry = sandbox.window.DesktopTasks.createRegistry({
+    reportStatus: entry => store.upsert(entry.task, {
+      message: entry.message,
+      tone: entry.tone,
+      explicitFocus: entry.explicitFocus
+    })
+  });
+
+  const submitPlan = [];
+  const jobPlan = {
+    [T1]: { task_id: T1, status: 'succeeded', progress: 100, progress_text: '绘栾生成完成' },
+    [T2]: { task_id: T2, status: 'processing', progress: 45, progress_text: '绘栾生成中' }
+  };
+
+  const ctrl = sandbox.window.DesktopCanvasCyimg.create({
+    model: sandbox.window.DesktopCyimgModel,
+    api: {
+      catalog: async () => ({
+        api_key_configured: true,
+        models: { image: [{ id: 'synthetic', label: 'Synthetic', channel: 'c:1', fields: [], credit_estimate: 1 }], video: [] }
+      }),
+      submit: async () => {
+        const next = submitPlan.shift();
+        return typeof next === 'function' ? next() : next;
+      },
+      job: async id => jobPlan[id]
+    },
+    getCanvas: () => ({ nodes, edges }),
+    getNodeState: id => nodes[id] || null,
+    getNodeElement: id => (nodes[id] ? getEl(id) : null),
+    getImageReferences: () => [],
+    getTextNodes: id => edges.filter(e => e.to === id && nodes[e.from]?.type === 'text').map(e => nodes[e.from]),
+    materializeText: node => node.content || '',
+    audioAssets: { get: async () => null },
+    addNode: () => '',
+    connectNodes() {},
+    setImageFromResult: async () => {},
+    refreshVideoNode() {},
+    saveState() {},
+    reportStatus: feedback => registry.report('cyimg', feedback)
+  });
+
+  registry.register('cyimg', { client: () => ({}), showStatus: ctrl.showStatus });
+  ctrl.reconcile();
+  const keys = items => Array.from(items, e => e.key);
+
+  submitPlan.push({ task_id: T1, status: 'queued' });
+  await ctrl.run('cy');
+  await flush();
+  assert.deepEqual(keys(store.list('history')), [`task:${T1}`]);
+  assert.deepEqual(keys(store.list('active')), []);
+
+  const submit2 = makeDeferred();
+  submitPlan.push(() => submit2.promise);
+  const run2Promise = ctrl.run('cy');
+  await flush();
+  registry.showStatus('cy');
+  assert.deepEqual(keys(store.list('history')), [`task:${T1}`]);
+  assert.deepEqual(keys(store.list('active')), ['node:cyimg:cy']);
+  assert.equal(store.list('active')[0].task.status, 'submitting');
+  assert.match(store.list('active')[0].message, /上传素材并提交任务/);
+  assert.doesNotMatch(store.list('active')[0].message, /绘栾生成完成/);
+
+  submit2.resolve({ task_id: T2, status: 'queued' });
+  await run2Promise;
+  await flush();
+  assert.deepEqual(keys(store.list('active')), [`task:${T2}`]);
+  assert.equal(store.list('active')[0].task.status, 'processing');
+  assert.deepEqual(keys(store.list('history')), [`task:${T1}`]);
+});

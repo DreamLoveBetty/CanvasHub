@@ -4,12 +4,14 @@ sidecars into an undoable batch, and video snapshots keep their media fields ins
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from backend import asset_index, server
+from backend.routes import media_routes
 from backend.services import archive_video_actions as actions
 
 
@@ -84,6 +86,69 @@ class ArchiveVideoActionsTest(unittest.TestCase):
         })
         self.assertEqual((clean['mediaKind'], clean['videoUrl'], clean['videoPath']),
                          ('video', '/media/x.mp4', 'main/x.mp4'))
+
+    def test_reveal_opens_resolved_video_without_leaking_local_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            clip = root / '2026-12-04' / 'clip.mp4'
+            clip.parent.mkdir(parents=True)
+            clip.write_bytes(b'\x00\x00\x00\x18ftypmp42')
+            opened = []
+
+            result = actions.reveal_archive_video(
+                'main/2026-12-04/clip.mp4',
+                resolve_video=lambda public: clip if public == 'main/2026-12-04/clip.mp4' else None,
+                reveal_path=opened.append,
+            )
+
+        self.assertEqual(opened, [clip])
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['path'], 'main/2026-12-04/clip.mp4')
+        self.assertNotIn(str(root), json.dumps(result, ensure_ascii=False))
+
+    def test_reveal_rejects_bad_or_missing_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            missing = Path(temp) / 'missing.mp4'
+            with self.assertRaises(ValueError):
+                actions.reveal_archive_video('   ', resolve_video=lambda _p: None, reveal_path=lambda _p: None)
+            with self.assertRaises(FileNotFoundError):
+                actions.reveal_archive_video('../escape.mp4', resolve_video=lambda _p: None, reveal_path=lambda _p: None)
+            with self.assertRaises(FileNotFoundError):
+                actions.reveal_archive_video('main/missing.mp4', resolve_video=lambda _p: missing, reveal_path=lambda _p: None)
+
+    def test_reveal_route_status_codes(self) -> None:
+        class _FakeHandler:
+            def __init__(self, body):
+                self._body = body
+                self.status = None
+                self.payload = None
+
+            def read_json_body(self, max_bytes=0):
+                return self._body
+
+            def send_json(self, payload, status=200):
+                self.payload = payload
+                self.status = status
+
+        h_ok = _FakeHandler({'path': 'main/a.mp4'})
+        media_routes.handle_asset_video_reveal(h_ok, reveal_video=lambda p: {'ok': True, 'path': p})
+        self.assertEqual(h_ok.status, 200)
+        self.assertEqual(h_ok.payload, {'ok': True, 'path': 'main/a.mp4'})
+
+        h_bad = _FakeHandler({'path': ''})
+        media_routes.handle_asset_video_reveal(h_bad, reveal_video=lambda _p: (_ for _ in ()).throw(ValueError('缺少视频路径')))
+        self.assertEqual(h_bad.status, 400)
+        self.assertFalse(h_bad.payload['ok'])
+
+        h_missing = _FakeHandler({'path': 'main/missing.mp4'})
+        media_routes.handle_asset_video_reveal(h_missing, reveal_video=lambda _p: (_ for _ in ()).throw(FileNotFoundError('视频不存在')))
+        self.assertEqual(h_missing.status, 404)
+        self.assertFalse(h_missing.payload['ok'])
+
+        h_err = _FakeHandler({'path': 'main/a.mp4'})
+        media_routes.handle_asset_video_reveal(h_err, reveal_video=lambda _p: (_ for _ in ()).throw(RuntimeError('open failed')))
+        self.assertEqual(h_err.status, 500)
+        self.assertEqual(h_err.payload, {'ok': False, 'error': '打开存储目录失败'})
 
 
 if __name__ == '__main__':

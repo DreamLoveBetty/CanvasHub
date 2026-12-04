@@ -372,6 +372,11 @@
     return requireApi().json(`/api/status/${encodeURIComponent(taskId)}`);
   }
 
+  function getRuntimeRecentTasks(limit = 20) {
+    const safeLimit = Math.max(1, Math.min(100, Number(limit || 20) || 20));
+    return requireApi().json(`/api/tasks/runtime_recent?limit=${encodeURIComponent(safeLimit)}`);
+  }
+
   function getGenerationEvents(runId, options = {}) {
     const id = String(runId || '').trim();
     if (!id) return Promise.reject(new Error('缺少 generation run_id'));
@@ -619,6 +624,16 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: cleanPaths })
+    });
+  }
+
+  function revealVideoAsset(path) {
+    const cleanPath = String(path || '').trim();
+    if (!cleanPath) return Promise.reject(new Error('缺少视频路径'));
+    return requireApi().json('/api/assets/videos/reveal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: cleanPath })
     });
   }
 
@@ -1547,6 +1562,7 @@
     submitBatchConfig: originalReceipt(tasks.batch.submit),
     submitCurrentTask,
     getStatus: originalReceipt(tasks.generation.progress),
+    getRuntimeRecentTasks,
     getGenerationEvents,
     listAgentRuns,
     createAgentRun,
@@ -1571,6 +1587,7 @@
     getAssetHealth,
     listVideoAssets,
     deleteVideoAssets,
+    revealVideoAsset,
     listAudioAssets,
     deleteAudioAssets,
     getAudioAssetBlob,

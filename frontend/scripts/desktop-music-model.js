@@ -171,6 +171,7 @@
       operation_label: operation, status, status_label: error ? '操作失败' : ({ failed: '失败', interrupted: '已中断', partial: '结果截断' })[state] || button.label,
       detail_title: `${operation}${tone === 'error' ? '失败详情' : '日志'}`,
       provider_route: 'mlx_yue', stage: summary, progress_text: `${operation} · ${summary}`,
+      created_at: receipt?.created_at || 0, updated_at: receipt?.updated_at || receipt?.finished_at || receipt?.created_at || 0, finished_at: receipt?.finished_at || 0,
       raw_detail: JSON.stringify(raw, null, 2) + (error || receipt?.error ? `\n\n${error || receipt.error}` : ''),
       elapsed_text: elapsed ? `${Math.floor(elapsed / 60)} 分 ${elapsed % 60} 秒` : '',
     } };

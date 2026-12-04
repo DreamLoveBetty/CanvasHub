@@ -50,7 +50,7 @@ const T = ':is(.desk-node :is(.desk-button, .desk-node-delete, .desk-generation-
   + '.desk-qwen21-tools__inspection, .desk-qwen21-tools__model, .desk-qwen21-tools__progress, '
   + '.desk-krea2-tools__model, .desk-krea2-tools__progress) > button, .desk-settings .desk-color-bloom__control > .desk-button, '
   + ':is(.desk-gallery, .desk-prompt-library) .desk-button, '
-  + ':is(.desk-gallery__actions, .desk-gallery-video__actions, .desk-gallery-file__actions, .desk-pinterest-state, .desk-prompt-source-actions, '
+  + ':is(.desk-gallery__actions, .desk-gallery-file__actions, .desk-pinterest-state, .desk-prompt-source-actions, '
   + '.desk-prompt-library__header-actions, .desk-prompt-editor-pane__head-actions, .desk-prompt-editor-actions, .desk-prompt-extractor__footer) > button, '
   + '.desk-prompt-template__create, .desk-prompt-library__load-more, '
   + ':is(.desk-node, .desk-settings, .desk-gallery, .desk-prompt-library) .desk-key-bank > button)';

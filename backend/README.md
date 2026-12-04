@@ -44,7 +44,7 @@ flowchart TD
 | 模型与账号管理 | `provider_account_routes` | `provider_accounts` |
 | 提示词与远程素材 | `prompt_routes`、`remote_source_routes` | `prompt_presets`、`prompt_enrichment`、`prompt_pe`、`prompt_video`（校验浏览器均匀抽取的 12–24 帧，按 8 帧分批理解并缓存文本摘要）；`prompt_skill_client` 的纯规则见下方；沿用原 Pinterest/同步实现 |
 | Agent、工作流文件 | `agent_routes` | 沿用原 Agent runtime/store |
-| 状态、重试、批次、并发 | `task_routes`、`task_control_routes` | `task_tracking`、`task_retry`、`task_batch`、`task_execution` |
+| 状态、重试、批次、并发 | `task_routes`（含 `GET /api/tasks/runtime_recent`）、`task_control_routes` | `task_tracking`、`runtime_tasks`（按服务启动周期聚合运行中与最近完成任务，不依赖画布节点）、`task_retry`、`task_batch`、`task_execution` |
 | GPT 图片、编辑、PPT/PSD | `gpt_generation_routes` | `gpt_generation`、`editable_generation` |
 | Google 生成与编辑 | `google_generation_routes` | `google_generation`、`telegram_notifications` |
 | 路由容灾、参数和进度 | 经已有生成入口 | `provider_routing`、`provider_errors`、`generation_policy`、`generation_progress` |

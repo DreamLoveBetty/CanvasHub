@@ -978,6 +978,63 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
   min-height: 76px;
 }
 
+:where(body.desk-app[data-theme]) #deskStatusTip[data-empty-view="true"] :is(
+  .desk-status-tip__summary,
+  .desk-status-tip__meta,
+  .desk-status-tip__raw-section
+) {
+  display: none;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__detail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 24px 20px;
+  text-align: center;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__detail-empty[hidden] {
+  display: none;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__detail-empty strong {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__detail-empty p {
+  margin: 0;
+  max-width: 260px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__empty-actions button {
+  height: 28px;
+  min-height: 0;
+  padding: 0 12px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
 :where(body.desk-app[data-theme]) .desk-settings-info-tip {
   --settings-info-slide-distance: 32px;
   display: grid;

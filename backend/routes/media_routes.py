@@ -54,6 +54,20 @@ def handle_asset_video_delete(handler, *, delete_videos):
         handler.send_json({'ok': False, 'error': '视频删除失败'}, 500)
 
 
+def handle_asset_video_reveal(handler, *, reveal_video):
+    """在系统文件管理器中打开归档视频的存储目录并选中文件；body: {"path": "main/2026-11-05/x.mp4"}。"""
+    try:
+        data = handler.read_json_body(max_bytes=16 * 1024)
+        handler.send_json(reveal_video(data.get('path')))
+    except FileNotFoundError as e:
+        handler.send_json({'ok': False, 'error': str(e)}, 404)
+    except ValueError as e:
+        handler.send_json({'ok': False, 'error': str(e)}, 400)
+    except Exception as e:
+        print(f'❌ video reveal failed: {e}')
+        handler.send_json({'ok': False, 'error': '打开存储目录失败'}, 500)
+
+
 def handle_image(handler, filename, *, _resolve_download_file, mimetypes, os):
     """处理图片请求（archive directory, with legacy fallback）"""
     filepath = _resolve_download_file(filename)

@@ -30,6 +30,7 @@
       .then(catalog => DesktopCanvas.applyGptModelCatalog?.(catalog))
       .catch(() => {});
     DesktopHistory.loadHistory().catch(() => {});
+    DesktopResults.loadRuntimeRecentTasks?.().catch(() => {});
     DesktopResults.restoreLastTask().catch(() => {});
   }
 

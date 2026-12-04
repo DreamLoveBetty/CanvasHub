@@ -90,12 +90,28 @@ test('连线策略仅允许正确的输入素材与输出节点类型，且支�
   assert.ok(model.policy({ type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3' }, { type: 'video' }));
   assert.ok(model.policy({ type: 'easycolab_h3', modelId: 'minimax_h3_10eros_max' }, { type: 'video' }));
   assert.ok(model.policy({ type: 'easycolab_h3', modelId: 'minimax_h3_image' }, { type: 'image' }));
-  for (const [source, target] of [
-    ['video', 'easycolab_h3'],
-    ['upscale', 'easycolab_h3']
-  ]) {
-    assert.equal(model.policy({ type: source }, { type: target }), null);
-  }
+  assert.ok(model.policy({ type: 'video' }, { type: 'easycolab_h3' }));
+  assert.ok(model.policy({ type: 'video' }, { type: 'easycolab_h3', modelId: 'minimax_h3_ref2va_tara' }));
+  assert.ok(model.policy({ type: 'video' }, { type: 'easycolab_h3', modelId: 'minimax_h3_10eros_max' }));
+  assert.ok(model.policy({ type: 'video' }, { type: 'easycolab_h3', modelId: 'minimax_h3_triprism' }));
+  assert.match(
+    model.policy({ type: 'video' }, { type: 'easycolab_h3', modelId: 'minimax_h3_image' })?.reject || '',
+    /参考视频/
+  );
+  assert.match(
+    model.policy({ type: 'video' }, { type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3' })?.reject || '',
+    /Ref2VA|10Eros-Max|TriPRISM/
+  );
+  assert.match(
+    model.policy(
+      { id: 'vid-1', type: 'video' },
+      { id: 'ec-1', type: 'easycolab_h3', modelId: 'minimax_h3_ref2va_tara' },
+      null,
+      [{ from: 'ec-1', to: 'vid-1' }]
+    )?.reject || '',
+    /循环连线/
+  );
+  assert.equal(model.policy({ type: 'upscale' }, { type: 'easycolab_h3' }), null);
   assert.match(
     model.policy({ type: 'easycolab_h3', modelId: 'minimax_h3_image' }, { type: 'video' })?.reject || '',
     /图片节点/
@@ -609,4 +625,462 @@ test('新建 Colab 节点优先自动跟随云端已加载显存模型，未加�
   triCtrl.connections.beforeConnectCreated('audSrc', 'ecTri');
   assert.equal(triNodes.ecTri.parameters.task_mode, 'multiref');
   assert.ok(triSaveCalls >= 1);
+});
+
+test('Ref2VA TARA 接入模型下拉与参数面板，支持视频参考自动选模、切换模式及提交 video_upload_tokens', async () => {
+  const uploaded = [];
+  const submitted = [];
+  const edges = [];
+  const nodes = {
+    txt: { id: 'txt', type: 'text', content: 'Replace dancer in <Video 1> with <Picture 1>.' },
+    img: { id: 'img', type: 'image', imageUrl: 'data:image/png;base64,iVBORw0KGgo=', name: 'hero.png' },
+    vid: { id: 'vid', type: 'video', mediaUrl: '/video/dance.mp4', mediaName: 'dance.mp4' },
+    ecNewFromVid: {
+      id: 'ecNewFromVid',
+      type: 'easycolab_h3',
+      modelId: 'minimax_h3_image',
+      _autoFollowLoaded: true,
+      parameters: {},
+      status: 'idle',
+      width: 680,
+      height: 480
+    },
+    ecTriMounted: {
+      id: 'ecTriMounted',
+      type: 'easycolab_h3',
+      modelId: 'minimax_h3_triprism',
+      parameters: { task_mode: 't2va' },
+      status: 'idle',
+      width: 680,
+      height: 800
+    }
+  };
+
+  const makeEl = () => ({
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    checked: false,
+    scrollHeight: 680,
+    offsetHeight: 680,
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    addEventListener() {}
+  });
+  const elMap = new Map();
+  const getEl = id => {
+    if (!elMap.has(id)) {
+      const slotEl = makeEl();
+      const map = {
+        '[data-easycolab-h3-slots]': slotEl,
+        '[data-easycolab-h3-model]': makeEl(),
+        '[data-easycolab-h3-fields]': makeEl(),
+        '[data-easycolab-h3-status]': makeEl(),
+        '[data-easycolab-h3-run]': makeEl(),
+        '[data-easycolab-h3-source-hint]': makeEl(),
+        '[data-easycolab-h3-runtime]': makeEl(),
+        '[data-easycolab-h3-progress]': makeEl(),
+        '[data-easycolab-h3-bar]': makeEl(),
+        '[data-easycolab-h3-stage]': makeEl(),
+        '[data-easycolab-h3-percent]': makeEl(),
+        '[data-easycolab-h3-header]': makeEl(),
+        '[data-easycolab-h3-body]': makeEl()
+      };
+      elMap.set(id, {
+        ...makeEl(),
+        querySelector: sel => map[sel] || makeEl(),
+        _slots: slotEl
+      });
+    }
+    return elMap.get(id);
+  };
+
+  const sandbox = {
+    AbortController: class AbortController {
+      constructor() { this.signal = {}; }
+      abort() {}
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    window: { addEventListener() {} }
+  };
+  vm.runInNewContext(read('desktop-canvas-easycolab-h3.js'), sandbox);
+  const ctrl = sandbox.window.DesktopCanvasEasyColabH3.create({
+    model,
+    api: {
+      catalog: async () => ({ ok: true, configured: true, connected: false, loaded_model_ids: [], models: { image: [], video: [] } }),
+      sourceBlob: async (src, kind) => ({ size: 16, type: kind === 'video' ? 'video/mp4' : 'image/png', src }),
+      upload: async (blob, name) => {
+        const tok = `tok_${uploaded.length + 1}`;
+        uploaded.push({ tok, kind: blob.type, name });
+        return tok;
+      },
+      submit: async body => {
+        submitted.push(body);
+        return { task_id: 'easycolab_h3_' + 'a'.repeat(32), status: 'queued' };
+      },
+      job: async () => ({ status: 'succeeded', result_files: ['out.mp4'], video_paths: ['/video/out.mp4'] })
+    },
+    getCanvas: () => ({ nodes, edges }),
+    getNodeState: id => nodes[id] || null,
+    getNodeElement: id => (nodes[id] ? getEl(id) : null),
+    getImageReferences: id => (
+      edges.filter(e => e.to === id && nodes[e.from]?.type === 'image')
+        .map(e => ({ url: nodes[e.from].imageUrl, name: nodes[e.from].name }))
+    ),
+    getTextNodes: id => edges.filter(e => e.to === id && nodes[e.from]?.type === 'text').map(e => nodes[e.from]),
+    getNegativeTextNodes: () => [],
+    materializeText: node => node.content || '',
+    audioAssets: { get: async () => null },
+    refreshVideoNode() {},
+    applyNodeLayout() {},
+    updateLinkPath() {},
+    saveState() {},
+    reportStatus() {}
+  });
+
+  // Model dropdown includes Ref2VA · TARA and exposes all 6 TARA controls.
+  const taraHtml = ctrl.nodeHtml({ id: 'ec-tara-preview', type: 'easycolab_h3', modelId: 'minimax_h3_ref2va_tara', parameters: {} });
+  assert.match(taraHtml, /value="minimax_h3_ref2va_tara"/);
+  for (const field of ['tara_enabled', 'tara_lora_strength', 'tara_strength', 'tara_window_seconds', 'tara_falloff_seconds', 'tara_max_penalty']) {
+    assert.match(taraHtml, new RegExp(`data-easycolab-h3-field="${field}"`));
+  }
+
+  // Dragging from video node auto-switches a new Colab node to Ref2VA · TARA (motion_transfer).
+  ctrl.connections.beforeConnectCreated('vid', 'ecNewFromVid');
+  assert.equal(nodes.ecNewFromVid.modelId, 'minimax_h3_ref2va_tara');
+  assert.equal(nodes.ecNewFromVid.parameters.task_mode, 'motion_transfer');
+
+  // Connecting video to a mounted TriPRISM node on t2va switches it to multiref.
+  ctrl.reconcile();
+  edges.push({ id: 'e_vid_tri', from: 'vid', to: 'ecTriMounted' });
+  ctrl.connections.changed('vid', 'ecTriMounted');
+  assert.equal(nodes.ecTriMounted.parameters.task_mode, 'multiref');
+  assert.match(getEl('ecTriMounted')._slots.innerHTML, /参考视频 &lt;Video 1&gt;[\s\S]*dance\.mp4/);
+
+  // Running TARA node uploads both dance.mp4 and hero.png and submits video_upload_tokens + TARA settings.
+  edges.push(
+    { id: 'e_txt', from: 'txt', to: 'ecNewFromVid' },
+    { id: 'e_img', from: 'img', to: 'ecNewFromVid' },
+    { id: 'e_vid', from: 'vid', to: 'ecNewFromVid' }
+  );
+  await ctrl.run('ecNewFromVid');
+  assert.equal(uploaded.length, 2);
+  assert.deepEqual(uploaded.map(u => [u.kind, u.name]), [['image/png', 'hero.png'], ['video/mp4', 'dance.mp4']]);
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].model_id, 'minimax_h3_ref2va_tara');
+  assert.equal(submitted[0].task_mode, 'motion_transfer');
+  assert.deepEqual(Array.from(submitted[0].image_upload_tokens), ['tok_1']);
+  assert.deepEqual(Array.from(submitted[0].video_upload_tokens), ['tok_2']);
+  assert.equal(submitted[0].parameters.tara_enabled, true);
+  assert.equal(submitted[0].parameters.tara_lora_strength, 1.0);
+  assert.equal(submitted[0].parameters.tara_strength, 2.0);
+});
+
+test('同一 Colab 节点重复提交会清理旧 jobId/s.job，避免旧任务卡死为重复 submitting，且校验失败不污染历史成功任务', async () => {
+  const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+  const makeDeferred = () => {
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    return { promise, resolve };
+  };
+  const makeEl = () => ({
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    hidden: false,
+    disabled: false,
+    checked: false,
+    scrollHeight: 680,
+    offsetHeight: 680,
+    style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {},
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    addEventListener() {}
+  });
+  const elMap = new Map();
+  const getEl = id => {
+    if (!elMap.has(id)) {
+      const map = {
+        '[data-easycolab-h3-slots]': makeEl(),
+        '[data-easycolab-h3-model]': makeEl(),
+        '[data-easycolab-h3-fields]': makeEl(),
+        '[data-easycolab-h3-status]': makeEl(),
+        '[data-easycolab-h3-run]': makeEl(),
+        '[data-easycolab-h3-source-hint]': makeEl(),
+        '[data-easycolab-h3-runtime]': makeEl(),
+        '[data-easycolab-h3-progress]': makeEl(),
+        '[data-easycolab-h3-bar]': makeEl(),
+        '[data-easycolab-h3-stage]': makeEl(),
+        '[data-easycolab-h3-percent]': makeEl(),
+        '[data-easycolab-h3-header]': makeEl(),
+        '[data-easycolab-h3-body]': makeEl()
+      };
+      elMap.set(id, { ...makeEl(), querySelector: sel => map[sel] || makeEl() });
+    }
+    return elMap.get(id);
+  };
+
+  const T1 = 'easycolab_h3_' + '1'.repeat(32);
+  const T2 = 'easycolab_h3_' + '2'.repeat(32);
+  const T3 = 'easycolab_h3_' + '3'.repeat(32);
+  const T_OK = 'easycolab_h3_' + '4'.repeat(32);
+  const nodes = {
+    txt: { id: 'txt', type: 'text', content: 'draw a studio portrait' },
+    ec: { id: 'ec', type: 'easycolab_h3', modelId: 'minimax_h3_image', parameters: {}, status: 'idle', width: 680, height: 480 },
+    ec2: { id: 'ec2', type: 'easycolab_h3', modelId: 'minimax_h3_image', parameters: {}, status: 'idle', width: 680, height: 480 }
+  };
+  const edges = [
+    { id: 'e_ec', from: 'txt', to: 'ec' },
+    { id: 'e_ec2', from: 'txt', to: 'ec2' }
+  ];
+
+  const sandbox = {
+    AbortController: class AbortController {
+      constructor() { this.signal = {}; }
+      abort() {}
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(read('desktop-tasks.js'), sandbox);
+  vm.runInContext(read('desktop-task-status-store.js'), sandbox);
+  vm.runInContext(read('desktop-easycolab-h3-model.js'), sandbox);
+  vm.runInContext(read('desktop-canvas-easycolab-h3.js'), sandbox);
+
+  const store = sandbox.window.DesktopTaskStatusStore.create({ maxHistory: 20 });
+  const registry = sandbox.window.DesktopTasks.createRegistry({
+    reportStatus: entry => store.upsert(entry.task, {
+      message: entry.message,
+      tone: entry.tone,
+      explicitFocus: entry.explicitFocus
+    })
+  });
+
+  const submitPlan = [];
+  const jobPlan = {
+    [T1]: { task_id: T1, status: 'succeeded', progress: 100, progress_text: 'Colab MiniMax H3 生成完成，原始文件已归档' },
+    [T2]: { task_id: T2, status: 'succeeded', progress: 100, progress_text: 'Colab MiniMax H3 生成完成，原始文件已归档' },
+    [T3]: { task_id: T3, status: 'processing', progress: 81, progress_text: 'MiniMax-H3-Image 生成中' },
+    [T_OK]: { task_id: T_OK, status: 'succeeded', progress: 100, progress_text: 'Colab MiniMax H3 生成完成，原始文件已归档' }
+  };
+
+  const ctrl = sandbox.window.DesktopCanvasEasyColabH3.create({
+    model: sandbox.window.DesktopEasyColabH3Model,
+    api: {
+      catalog: async () => ({ ok: true, configured: true, connected: true, loaded_model_ids: ['minimax_h3_image'], models: { image: [], video: [] } }),
+      submit: async () => {
+        const next = submitPlan.shift();
+        if (typeof next === 'function') return next();
+        return next;
+      },
+      job: async id => jobPlan[id]
+    },
+    getCanvas: () => ({ nodes, edges }),
+    getNodeState: id => nodes[id] || null,
+    getNodeElement: id => (nodes[id] ? getEl(id) : null),
+    getImageReferences: () => [],
+    getTextNodes: id => edges.filter(e => e.to === id && nodes[e.from]?.type === 'text').map(e => nodes[e.from]),
+    getNegativeTextNodes: () => [],
+    materializeText: node => node.content || '',
+    audioAssets: { get: async () => null },
+    refreshVideoNode() {},
+    applyNodeLayout() {},
+    updateLinkPath() {},
+    saveState() {},
+    reportStatus: feedback => registry.report('easycolab_h3', feedback)
+  });
+
+  registry.register('easycolab_h3', { client: () => ({}), showStatus: ctrl.showStatus });
+  ctrl.reconcile();
+  const keys = items => Array.from(items, e => e.key);
+
+  // Run #1 succeeds -> task:T1 moves to history
+  submitPlan.push({ task_id: T1, status: 'queued' });
+  await ctrl.run('ec');
+  await flush();
+  assert.deepEqual(keys(store.list('active')), []);
+  assert.deepEqual(keys(store.list('history')), [`task:${T1}`]);
+  assert.equal(store.list('history')[0].task.status, 'succeeded');
+
+  // Run #2 pauses during submit + simulates click-bubbling selectNode -> registry.showStatus
+  const submit2 = makeDeferred();
+  submitPlan.push(() => submit2.promise);
+  const run2Promise = ctrl.run('ec');
+  await flush();
+  registry.showStatus('ec');
+  assert.deepEqual(keys(store.list('history')), [`task:${T1}`]);
+  assert.equal(store.list('history')[0].task.status, 'succeeded');
+  assert.deepEqual(keys(store.list('active')), ['node:easycolab_h3:ec']);
+  assert.equal(store.list('active')[0].task.status, 'submitting');
+  assert.match(store.list('active')[0].message, /正在上传参考素材并提交任务/);
+  assert.doesNotMatch(store.list('active')[0].message, /Colab MiniMax H3 生成完成/);
+
+  submit2.resolve({ task_id: T2, status: 'queued' });
+  await run2Promise;
+  await flush();
+  assert.deepEqual(keys(store.list('active')), []);
+  assert.deepEqual(keys(store.list('history')), [`task:${T2}`, `task:${T1}`]);
+
+  // Run #3 pauses during submit + showStatus, then polls at 81% -> only 1 active entry, 0 stale submitting rows
+  const submit3 = makeDeferred();
+  submitPlan.push(() => submit3.promise);
+  const run3Promise = ctrl.run('ec');
+  await flush();
+  registry.showStatus('ec');
+  assert.deepEqual(keys(store.list('active')), ['node:easycolab_h3:ec']);
+  submit3.resolve({ task_id: T3, status: 'queued' });
+  await run3Promise;
+  await flush();
+  assert.deepEqual(keys(store.list('active')), [`task:${T3}`]);
+  assert.equal(store.list('active')[0].task.progress, 81);
+  assert.equal(store.list('active')[0].task.status, 'processing');
+  assert.deepEqual(keys(store.list('history')), [`task:${T2}`, `task:${T1}`]);
+
+  // Pre-submit validation failure after T_OK succeeded keeps task:T_OK intact in history
+  submitPlan.push({ task_id: T_OK, status: 'queued' });
+  await ctrl.run('ec2');
+  await flush();
+  nodes.ec2.resultJobId = T_OK;
+  edges.splice(edges.findIndex(e => e.id === 'e_ec2'), 1);
+  await ctrl.run('ec2');
+  await flush();
+  assert.equal(Array.from(store.list('history')).find(e => e.key === `task:${T_OK}`)?.task?.status, 'succeeded');
+  assert.deepEqual(keys(store.list('failed')), ['node:easycolab_h3:ec2']);
+  assert.equal(nodes.ec2.resultJobId, T_OK);
+});
+
+test('支持参考视频的模型渲染「保留参考视频原声」开关，TARA 默认开启且正确提交布尔值', async () => {
+  const uploaded = [];
+  const submitted = [];
+  const nodes = {
+    txt: { id: 'txt', type: 'text', content: 'Dance like <Video 1>' },
+    img: { id: 'img', type: 'image', name: 'hero.png', imageUrl: '/hero.png' },
+    vid: { id: 'vid', type: 'video', fileName: 'dance.mp4', videoUrl: '/dance.mp4', width: 720, height: 1280 },
+    ecTara: { id: 'ecTara', type: 'easycolab_h3', modelId: 'minimax_h3_ref2va_tara', parameters: {}, telegramEnabled: false }
+  };
+  const edges = [
+    { id: 'e_txt', from: 'txt', to: 'ecTara' },
+    { id: 'e_img', from: 'img', to: 'ecTara' },
+    { id: 'e_vid', from: 'vid', to: 'ecTara' }
+  ];
+  const makeEl = () => ({
+    textContent: '', innerHTML: '', value: '', hidden: false, disabled: false, checked: false,
+    scrollHeight: 680, offsetHeight: 680, style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {}, querySelector: () => makeEl(), querySelectorAll: () => [], addEventListener() {}
+  });
+  const elMap = new Map();
+  const getEl = id => {
+    if (!elMap.has(id)) {
+      const m = {
+        '[data-easycolab-h3-slots]': makeEl(), '[data-easycolab-h3-model]': makeEl(),
+        '[data-easycolab-h3-fields]': makeEl(), '[data-easycolab-h3-status]': makeEl(),
+        '[data-easycolab-h3-icon]': makeEl(), '[data-easycolab-h3-title]': makeEl(),
+        '[data-easycolab-h3-subtitle]': makeEl(), '[data-easycolab-h3-runtime]': makeEl(),
+        '[data-easycolab-h3-source-hint]': makeEl(), '[data-easycolab-h3-wake]': makeEl(),
+        '[data-easycolab-h3-stop]': makeEl(), '[data-easycolab-h3-download]': makeEl(),
+        '[data-easycolab-h3-load]': makeEl(), '[data-easycolab-h3-run]': makeEl(),
+        '[data-easycolab-h3-resend]': makeEl(), '[data-easycolab-h3-telegram]': makeEl(),
+        '[data-easycolab-h3-autosleep]': makeEl(), '[data-easycolab-h3-progress]': makeEl(),
+        '[data-easycolab-h3-bar]': makeEl(), '[data-easycolab-h3-percent]': makeEl(),
+        '[data-easycolab-h3-stage]': makeEl()
+      };
+      elMap.set(id, {
+        ...makeEl(),
+        scrollHeight: 680, offsetHeight: 680,
+        querySelector: sel => m[sel] || makeEl()
+      });
+    }
+    return elMap.get(id);
+  };
+
+  const sandbox = {
+    AbortController: class AbortController {
+      constructor() { this.signal = {}; }
+      abort() {}
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    window: { addEventListener() {}, removeEventListener() {} }
+  };
+  vm.runInNewContext(read('desktop-canvas-easycolab-h3.js'), sandbox);
+  const ctrl = sandbox.window.DesktopCanvasEasyColabH3.create({
+    model,
+    api: {
+      catalog: async () => ({ ok: true, configured: true, connected: false, loaded_model_ids: [], models: { image: [], video: [] } }),
+      sourceBlob: async (src, kind) => ({ size: 16, type: kind === 'video' ? 'video/mp4' : 'image/png', src }),
+      upload: async (blob, name) => {
+        const tok = `tok_${uploaded.length + 1}`;
+        uploaded.push({ tok, kind: blob.type, name });
+        return tok;
+      },
+      submit: async body => {
+        submitted.push(body);
+        return { task_id: `easycolab_h3_${'b'.repeat(31)}${submitted.length}`, status: 'queued' };
+      },
+      job: async id => ({ task_id: id, status: 'succeeded', progress: 100, result_files: ['out.mp4'], video_paths: ['/video/out.mp4'] })
+    },
+    getCanvas: () => ({ nodes, edges }),
+    getNodeState: id => nodes[id] || null,
+    getNodeElement: id => (nodes[id] ? getEl(id) : null),
+    getImageReferences: id => edges.filter(e => e.to === id && nodes[e.from]?.type === 'image').map(e => ({ url: nodes[e.from].imageUrl, name: nodes[e.from].name })),
+    getTextNodes: id => edges.filter(e => e.to === id && nodes[e.from]?.type === 'text').map(e => nodes[e.from]),
+    getNegativeTextNodes: () => [],
+    materializeText: node => node.content || '',
+    audioAssets: { get: async () => null },
+    refreshVideoNode() {},
+    applyNodeLayout() {},
+    updateLinkPath() {},
+    saveState() {},
+    reportStatus() {}
+  });
+
+  // TARA renders checked by default
+  const taraHtml = ctrl.nodeHtml({ id: 'ec-tara', type: 'easycolab_h3', modelId: 'minimax_h3_ref2va_tara', parameters: {} });
+  assert.match(taraHtml, /data-easycolab-h3-field="keep_ref_video_audio"\s+checked/);
+  assert.match(taraHtml, /保留参考视频原声/);
+
+  // 10Eros-Max & TriPRISM multiref render unchecked by default
+  for (const modelId of ['minimax_h3_10eros_max', 'minimax_h3_triprism']) {
+    const multirefHtml = ctrl.nodeHtml({ id: `ec-${modelId}-mr`, type: 'easycolab_h3', modelId, parameters: { task_mode: 'multiref' } });
+    assert.match(multirefHtml, /data-easycolab-h3-field="keep_ref_video_audio"/);
+    assert.doesNotMatch(multirefHtml, /data-easycolab-h3-field="keep_ref_video_audio"\s+checked/);
+
+    // t2va and fl2va do not render the toggle
+    for (const nonVidMode of ['t2va', 'fl2va']) {
+      const hiddenHtml = ctrl.nodeHtml({ id: `ec-${modelId}-${nonVidMode}`, type: 'easycolab_h3', modelId, parameters: { task_mode: nonVidMode } });
+      assert.doesNotMatch(hiddenHtml, /keep_ref_video_audio/);
+    }
+  }
+
+  // Non-video-ref models (image, sulphur3) never render the toggle
+  assert.doesNotMatch(ctrl.nodeHtml({ id: 'ec-img', type: 'easycolab_h3', modelId: 'minimax_h3_image', parameters: {} }), /keep_ref_video_audio/);
+  assert.doesNotMatch(ctrl.nodeHtml({ id: 'ec-s3', type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3', parameters: {} }), /keep_ref_video_audio/);
+
+  // Submit honors default true and explicit false on TARA
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  ctrl.reconcile();
+  await ctrl.run('ecTara');
+  await flush();
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].parameters.keep_ref_video_audio, true);
+  assert.equal(nodes.ecTara.status, 'succeeded');
+
+  nodes.ecTara.parameters.keep_ref_video_audio = false;
+  await ctrl.run('ecTara');
+  await flush();
+  assert.equal(submitted.length, 2);
+  assert.equal(submitted[1].parameters.keep_ref_video_audio, false);
 });

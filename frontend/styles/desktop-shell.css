@@ -1545,12 +1545,40 @@ body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw {
   border-color: var(--desk-status-tip-raw-border);
 }
 
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__detail-empty strong {
+  color: var(--desk-status-tip-title-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__detail-empty p {
+  color: var(--desk-status-tip-muted-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__empty-actions button {
+  color: var(--desk-status-tip-control-ink);
+  background: var(--desk-status-tip-control-background);
+  border-color: var(--desk-status-tip-control-border);
+  box-shadow: none;
+  transition: var(--desk-motion-control-transition);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__empty-actions button:hover {
+  color: var(--desk-status-tip-title-ink);
+  background: var(--desk-status-tip-control-hover-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__empty-actions button[data-status-jump="failed"] {
+  color: var(--desk-status-tip-error-ink);
+  background: var(--desk-status-tip-tone-error-surface);
+  border-color: transparent;
+}
+
 body.desk-app[data-theme] #deskStatusTip :is(
   .desk-status-tip__head button,
   .desk-status-tip__filters button,
   .desk-status-tip__clear-btn,
   .desk-status-tip__task-item,
-  .desk-status-tip__raw-head button
+  .desk-status-tip__raw-head button,
+  .desk-status-tip__empty-actions button
 ):focus-visible {
   outline: 2px solid var(--desk-color-focus-border);
   outline-offset: 1px;

@@ -52,17 +52,48 @@
         kind: 'video',
         label: '10Eros-Max (H3 无限制 · 8 步)',
         short_label: '10Eros-Max',
+        summary: '8 步极速无限制音视频，支持 1~9 张参考图 (<Picture 1..9>)、参考视频 (<Video 1>) 与声纹克隆 (<Audio 1>)',
         default_mode: 'multiref',
         modes: [
-          { id: 'multiref', label: '多图 + 声纹参考', max_images: 9, max_audios: 1, requires_media: true },
-          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, requires_media: true },
-          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, requires_media: false }
+          { id: 'multiref', label: '多图 / 视频 / 声纹参考', max_images: 9, max_audios: 1, max_videos: 1, requires_media: true },
+          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, max_videos: 0, requires_media: true },
+          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false }
         ],
-        defaults: { width: 1056, height: 608, num_frames: 124, num_inference_steps: 8, fps: 24, ref_image_size: 'match', seed: -1, batch_count: 1 },
+        defaults: { width: 1056, height: 608, num_frames: 124, num_inference_steps: 8, fps: 24, ref_image_size: 'match', keep_ref_video_audio: false, seed: -1, batch_count: 1 },
         steps_range: { min: 4, max: 20, step: 1, fixed: false },
         supports_audio_ref: true,
+        supports_video_ref: true,
         supports_ref_image_size: true,
         supports_corrector: false,
+        supports_tara: false,
+        supports_negative: true,
+        supports_soundscape: true,
+        size_presets: FALLBACK_VIDEO_SIZES,
+        frame_presets: FALLBACK_FRAME_PRESETS
+      },
+      {
+        id: 'minimax_h3_ref2va_tara',
+        kind: 'video',
+        label: 'Ref2VA · TARA (动作迁移 · 8 步)',
+        short_label: 'Ref2VA · TARA',
+        summary: 'Ref2VA 主干 + TARA 时序对齐 (BFSNodes) + Motion LoRA · 连接参考动作视频 (<Video 1>) 与目标角色图 (<Picture 1>) 实现换人不丢动作',
+        default_mode: 'motion_transfer',
+        modes: [
+          { id: 'motion_transfer', label: '视频动作复刻 (TARA)', max_images: 9, max_audios: 1, max_videos: 1, requires_media: true },
+          { id: 'multiref', label: '多图 / 视频 / 声纹参考', max_images: 9, max_audios: 1, max_videos: 1, requires_media: true }
+        ],
+        defaults: {
+          width: 1056, height: 608, num_frames: 124, num_inference_steps: 8, fps: 24, ref_image_size: 'match',
+          tara_enabled: true, tara_lora_strength: 1.0, tara_strength: 2.0,
+          tara_window_seconds: 0.20, tara_falloff_seconds: 0.25, tara_max_penalty: 6.0,
+          keep_ref_video_audio: true, seed: -1, batch_count: 1
+        },
+        steps_range: { min: 4, max: 20, step: 1, fixed: false },
+        supports_audio_ref: true,
+        supports_video_ref: true,
+        supports_ref_image_size: true,
+        supports_corrector: false,
+        supports_tara: true,
         supports_negative: true,
         supports_soundscape: true,
         size_presets: FALLBACK_VIDEO_SIZES,
@@ -75,8 +106,8 @@
         short_label: 'Sulphur-3',
         default_mode: 't2va',
         modes: [
-          { id: 't2va', label: '文生有声视频', max_images: 0, max_audios: 0, requires_media: false },
-          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, requires_media: true }
+          { id: 't2va', label: '文生有声视频', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false },
+          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, max_videos: 0, requires_media: true }
         ],
         defaults: {
           width: 1056, height: 608, num_frames: 124, num_inference_steps: 20, fps: 24,
@@ -85,8 +116,10 @@
         },
         steps_range: { min: 8, max: 40, step: 1, fixed: false },
         supports_audio_ref: false,
+        supports_video_ref: false,
         supports_ref_image_size: false,
         supports_corrector: true,
+        supports_tara: false,
         supports_negative: true,
         supports_soundscape: true,
         size_presets: FALLBACK_VIDEO_SIZES,
@@ -97,17 +130,20 @@
         kind: 'video',
         label: 'TriPRISM (H3 三融合 · BF16 · 8 步)',
         short_label: 'TriPRISM',
+        summary: 'Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 (37.5GB) + DMAD/PDMD/Realism · 8 步无限制音视频，支持多图参考 (<Picture 1..9>)、参考视频 (<Video 1>) 与声纹克隆 (<Audio 1>)',
         default_mode: 't2va',
         modes: [
-          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, requires_media: false },
-          { id: 'multiref', label: '多图 + 声纹参考', max_images: 9, max_audios: 1, requires_media: true },
-          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, requires_media: true }
+          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false },
+          { id: 'multiref', label: '多图 / 视频 / 声纹参考', max_images: 9, max_audios: 1, max_videos: 1, requires_media: true },
+          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, max_videos: 0, requires_media: true }
         ],
-        defaults: { width: 1056, height: 608, num_frames: 124, num_inference_steps: 8, fps: 24, ref_image_size: 'match', seed: -1, batch_count: 1 },
+        defaults: { width: 1056, height: 608, num_frames: 124, num_inference_steps: 8, fps: 24, ref_image_size: 'match', keep_ref_video_audio: false, seed: -1, batch_count: 1 },
         steps_range: { min: 4, max: 20, step: 1, fixed: false },
         supports_audio_ref: true,
+        supports_video_ref: true,
         supports_ref_image_size: true,
         supports_corrector: false,
+        supports_tara: false,
         supports_negative: true,
         supports_soundscape: true,
         size_presets: FALLBACK_VIDEO_SIZES,
@@ -120,14 +156,16 @@
         short_label: 'MiniMax-H3',
         default_mode: 't2va',
         modes: [
-          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, requires_media: false },
-          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, requires_media: true }
+          { id: 't2va', label: '文生音视频', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false },
+          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, max_videos: 0, requires_media: true }
         ],
         defaults: { width: 832, height: 480, num_frames: 124, num_inference_steps: 35, fps: 24, seed: -1, batch_count: 1 },
         steps_range: { min: 10, max: 60, step: 1, fixed: false },
         supports_audio_ref: false,
+        supports_video_ref: false,
         supports_ref_image_size: false,
         supports_corrector: false,
+        supports_tara: false,
         supports_negative: true,
         supports_soundscape: true,
         size_presets: FALLBACK_VIDEO_SIZES,
@@ -142,14 +180,16 @@
         short_label: 'H3-Image 4K',
         default_mode: 't2i',
         modes: [
-          { id: 't2i', label: '6 步原生 4K 文生图', max_images: 0, max_audios: 0, requires_media: false },
-          { id: 'i2i_edit', label: '多参考图指令修图', max_images: 9, max_audios: 0, requires_media: true }
+          { id: 't2i', label: '6 步原生 4K 文生图', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false },
+          { id: 'i2i_edit', label: '多参考图指令修图', max_images: 9, max_audios: 0, max_videos: 0, requires_media: true }
         ],
         defaults: { width: 2048, height: 2048, num_inference_steps: 6, seed: -1, batch_count: 1 },
         steps_range: { min: 6, max: 6, step: 1, fixed: true },
         supports_audio_ref: false,
+        supports_video_ref: false,
         supports_ref_image_size: false,
         supports_corrector: false,
+        supports_tara: false,
         supports_negative: false,
         supports_soundscape: false,
         size_presets: FALLBACK_IMAGE_SIZES,
@@ -269,6 +309,11 @@
       node.parameters.custom_size = false;
       if (defaults.fps !== undefined) node.parameters.fps = defaults.fps;
       else delete node.parameters.fps;
+      if (defaults.keep_ref_video_audio !== undefined) {
+        node.parameters.keep_ref_video_audio = defaults.keep_ref_video_audio === true;
+      } else {
+        delete node.parameters.keep_ref_video_audio;
+      }
     }
 
     function preferredLoadedModelId(cat) {
@@ -283,11 +328,24 @@
       return loaded[0];
     }
 
+    const supportsVideoRef = item => Boolean(
+      item && (
+        item.supports_video_ref
+        || item.modes?.some(m => Number(m?.max_videos || 0) > 0)
+        || M.supportsVideoRefModel?.(item.id)
+      )
+    );
+    const preferredVideoMode = item => (
+      (item?.modes || []).find(m => m.id === 'motion_transfer')
+      || (item?.modes || []).find(m => Number(m?.max_videos || 0) > 0)
+      || null
+    );
+
     function maybeAutoFollowLoadedModel(s, cat) {
       if (!s?.node?._autoFollowLoaded) return false;
       delete s.node._autoFollowLoaded;
       if (!cat?.connected) return false;
-      if (incoming(s, 'audio').length > 0) return false;
+      if (incoming(s, 'audio').length > 0 || incoming(s, 'video').length > 0) return false;
       const loadedId = preferredLoadedModelId(cat);
       if (!loadedId || loadedId === s.node.modelId) return false;
       const item = choicesForCatalog(cat).find(choice => choice.id === loadedId);
@@ -298,31 +356,56 @@
 
     function beforeConnectCreated(fromId, toId) {
       const src = getNodeState?.(fromId);
+      const mediaType = src?.type;
       const s = sessions.get(toId);
       const target = s?.node || getNodeState?.(toId);
-      if (src?.type !== 'audio' || !target || !isColabNodeType(target.type)) return;
+      if ((mediaType !== 'audio' && mediaType !== 'video') || !target || !isColabNodeType(target.type)) return;
       delete target._autoFollowLoaded;
       const cur = selected(target);
-      if (cur?.kind === 'video' && cur?.supports_audio_ref) {
-        if (cur.modes?.some(m => m.id === 'multiref') && target.parameters?.task_mode !== 'multiref') {
-          if (!target.parameters || typeof target.parameters !== 'object' || Array.isArray(target.parameters)) {
-            target.parameters = {};
+      const isCompatible = mediaType === 'video'
+        ? supportsVideoRef(cur)
+        : Boolean(cur?.kind === 'video' && cur?.supports_audio_ref);
+      if (isCompatible) {
+        const curMode = modeFor(target, cur);
+        const modeNeedsUpdate = mediaType === 'video'
+          ? !(Number(curMode?.max_videos || 0) > 0)
+          : Boolean(cur.modes?.some(m => m.id === 'multiref') && target.parameters?.task_mode !== 'multiref');
+        if (modeNeedsUpdate) {
+          const nextMode = mediaType === 'video'
+            ? preferredVideoMode(cur)
+            : (cur.modes || []).find(m => m.id === 'multiref');
+          if (nextMode) {
+            if (!target.parameters || typeof target.parameters !== 'object' || Array.isArray(target.parameters)) {
+              target.parameters = {};
+            }
+            target.parameters.task_mode = nextMode.id;
+            if (s) renderCatalog(s);
+            saveState?.();
           }
-          target.parameters.task_mode = 'multiref';
-          if (s) renderCatalog(s);
-          saveState?.();
         }
         return;
       }
       const choices = choicesForCatalog(catalog);
       const loadedIds = catalog?.connected && Array.isArray(catalog.loaded_model_ids) ? catalog.loaded_model_ids : [];
-      const chosen = choices.find(c => loadedIds.includes(c.id) && c.kind === 'video' && c.supports_audio_ref)
-        || choices.find(c => c.kind === 'video' && c.supports_audio_ref)
-        || choices.find(c => c.kind === 'video');
+      const chosen = mediaType === 'video'
+        ? (
+          choices.find(c => c.id === 'minimax_h3_ref2va_tara' && loadedIds.includes(c.id))
+          || choices.find(c => loadedIds.includes(c.id) && supportsVideoRef(c))
+          || choices.find(c => c.id === 'minimax_h3_ref2va_tara')
+          || choices.find(c => supportsVideoRef(c))
+        )
+        : (
+          choices.find(c => loadedIds.includes(c.id) && c.kind === 'video' && c.supports_audio_ref)
+          || choices.find(c => c.kind === 'video' && c.supports_audio_ref)
+          || choices.find(c => c.kind === 'video')
+        );
       if (!chosen) return;
       applyModelDefaults(target, chosen);
-      if (chosen.modes?.some(m => m.id === 'multiref')) {
-        target.parameters.task_mode = 'multiref';
+      const chosenMode = mediaType === 'video'
+        ? preferredVideoMode(chosen)
+        : (chosen.modes || []).find(m => m.id === 'multiref');
+      if (chosenMode) {
+        target.parameters.task_mode = chosenMode.id;
       }
       if (s) renderCatalog(s);
       saveState?.();
@@ -416,7 +499,7 @@
         );
       }
 
-      if (item.supports_ref_image_size && mode?.id === 'multiref') {
+      if (item.supports_ref_image_size && ['multiref', 'motion_transfer'].includes(mode?.id)) {
         const refSize = String(paramValue(node, item, 'ref_image_size') || 'match');
         blocks.push(
           `<label><span>参考图缩放</span><select class="desk-select" data-easycolab-h3-field="ref_image_size">${
@@ -456,6 +539,41 @@
               <label><span>起始步数</span><input type="number" min="0" max="40" step="1" data-easycolab-h3-field="corrector_start_step" value="${esc(corrStart)}"></label>
               <label><span>结束步 (-1 全程)</span><input type="number" min="-1" max="40" step="1" data-easycolab-h3-field="corrector_end_step" value="${esc(corrEnd)}"></label>
             </div>` : ''}
+          </div>`
+        );
+      }
+
+      if (item.supports_tara) {
+        const taraEnabled = paramValue(node, item, 'tara_enabled') !== false;
+        const taraLora = Number(paramValue(node, item, 'tara_lora_strength') ?? 1.0);
+        const taraStrength = Number(paramValue(node, item, 'tara_strength') ?? 2.0);
+        const taraWin = Number(paramValue(node, item, 'tara_window_seconds') ?? 0.20);
+        const taraFalloff = Number(paramValue(node, item, 'tara_falloff_seconds') ?? 0.25);
+        const taraPenalty = Number(paramValue(node, item, 'tara_max_penalty') ?? 6.0);
+        blocks.push(
+          `<div class="desk-easycolab-h3__corrector">
+            <div class="desk-easycolab-h3__corrector-head">
+              <label class="desk-easycolab-h3__check"><input type="checkbox" data-easycolab-h3-field="tara_enabled" ${taraEnabled ? 'checked' : ''}><span>启用 TARA 时序动作对齐 (BFSNodes)</span></label>
+            </div>
+            ${taraEnabled ? `<div class="desk-easycolab-h3__corrector-grid">
+              <label><span>Motion LoRA (0~2)</span><input type="number" min="0" max="2" step="0.05" data-easycolab-h3-field="tara_lora_strength" value="${esc(taraLora)}"></label>
+              <label><span>时序强度 (0~6)</span><input type="number" min="0" max="6" step="0.1" data-easycolab-h3-field="tara_strength" value="${esc(taraStrength)}"></label>
+              <label><span>时间窗/秒</span><input type="number" min="0.05" max="2" step="0.05" data-easycolab-h3-field="tara_window_seconds" value="${esc(taraWin)}"></label>
+              <label><span>衰减窗/秒</span><input type="number" min="0.05" max="2" step="0.05" data-easycolab-h3-field="tara_falloff_seconds" value="${esc(taraFalloff)}"></label>
+              <label><span>惩罚上限 (0~20)</span><input type="number" min="0" max="20" step="0.5" data-easycolab-h3-field="tara_max_penalty" value="${esc(taraPenalty)}"></label>
+            </div>` : ''}
+          </div>`
+        );
+      }
+
+      if (video && Number(mode?.max_videos || 0) > 0) {
+        const keepRefAudio = paramValue(node, item, 'keep_ref_video_audio') === true;
+        blocks.push(
+          `<div class="desk-easycolab-h3__corrector">
+            <div class="desk-easycolab-h3__corrector-head">
+              <label class="desk-easycolab-h3__check"><input type="checkbox" data-easycolab-h3-field="keep_ref_video_audio" ${keepRefAudio ? 'checked' : ''}><span>保留参考视频原声 (&lt;Video 1&gt;)</span></label>
+            </div>
+            <small class="desk-easycolab-h3__audio-hint">开启后自动提取 &lt;Video 1&gt; 原声音轨，并在生成完成后无损画面合入输出视频；若 &lt;Video 1&gt; 无音轨则自动保留云端原音频。</small>
           </div>`
         );
       }
@@ -500,7 +618,7 @@
           <label class="desk-easycolab-h3__model"><span>云端模型</span><select class="desk-select" data-easycolab-h3-model>${modelOptions(node)}</select></label>
           <div class="desk-easycolab-h3__slots" data-easycolab-h3-slots></div>
           <div class="desk-easycolab-h3__fields" data-easycolab-h3-fields>${fieldsHtml(node)}</div>
-          <div class="desk-easycolab-h3__inputs" data-easycolab-h3-source-hint>连接文本节点作为主提示词，连接图片或音频节点作为参考</div>
+          <div class="desk-easycolab-h3__inputs" data-easycolab-h3-source-hint>连接文本节点作为主提示词，连接图片、视频或音频节点作为参考</div>
           <footer class="desk-easycolab-h3__footer">
             <div>
               <small data-easycolab-h3-runtime>等待检查 Colab 状态</small>
@@ -552,17 +670,38 @@
       const negTexts = typeof getNegativeTextNodes === 'function' ? getNegativeTextNodes(s.id) : [];
       const refs = getImageReferences(s.id);
       const audios = incoming(s, 'audio');
+      const videos = incoming(s, 'video');
+      const readyVideo = videos.find(v => String(v?.mediaUrl || v?.videoUrl || '').trim()) || null;
       const chips = [];
 
       chips.push(`<span class="desk-easycolab-h3__slot${texts.length ? ' is-ready' : ' is-missing'}"><b>主提示词</b><em>${texts.length ? `已连 ${texts.length} 个文本` : '请连文本节点'}</em></span>`);
 
-      if (mode?.id === 'multiref') {
+      if (mode?.id === 'motion_transfer') {
+        const vidText = readyVideo
+          ? esc(String(readyVideo.mediaName || '参考视频').slice(0, 20))
+          : (videos.length ? '视频未导入内容' : '必需 · 连视频节点');
+        chips.push(`<span class="desk-easycolab-h3__slot${readyVideo ? ' is-ready' : ' is-missing'}"><b>参考视频 &lt;Video 1&gt;</b><em>${vidText}</em></span>`);
+        const count = refs.length;
+        const cap = mode.max_images || 9;
+        const picSummary = count
+          ? refs.slice(0, 3).map((_, idx) => `&lt;Picture ${idx + 1}&gt;`).join(' ') + (count > 3 ? ` …共 ${count} 张` : '')
+          : '必需 · 连 1~9 张图';
+        chips.push(`<span class="desk-easycolab-h3__slot${count ? ' is-ready' : ' is-missing'}"><b>角色参考图 (${count}/${cap})</b><em>${picSummary}</em></span>`);
+        const audioName = audios[0]?.mediaName ? esc(String(audios[0].mediaName).slice(0, 20)) : '可选 · 连音频节点';
+        chips.push(`<span class="desk-easycolab-h3__slot${audios.length ? ' is-ready' : ''}"><b>声纹 &lt;Audio 1&gt;</b><em>${audioName}</em></span>`);
+      } else if (mode?.id === 'multiref') {
         const count = refs.length;
         const cap = mode.max_images || 9;
         const picSummary = count
           ? refs.slice(0, 3).map((_, idx) => `&lt;Picture ${idx + 1}&gt;`).join(' ') + (count > 3 ? ` …共 ${count} 张` : '')
           : '可连 1~9 张图';
         chips.push(`<span class="desk-easycolab-h3__slot${count ? ' is-ready' : ''}"><b>多图参考 (${count}/${cap})</b><em>${picSummary}</em></span>`);
+        if (Number(mode?.max_videos || 0) > 0 || supportsVideoRef(item)) {
+          const vidText = readyVideo
+            ? esc(String(readyVideo.mediaName || '参考视频').slice(0, 20))
+            : (videos.length ? '视频未导入内容' : '可选 · 连视频节点');
+          chips.push(`<span class="desk-easycolab-h3__slot${readyVideo ? ' is-ready' : ''}"><b>参考视频 &lt;Video 1&gt;</b><em>${vidText}</em></span>`);
+        }
         const audioName = audios[0]?.mediaName ? esc(String(audios[0].mediaName).slice(0, 20)) : '可选 · 连音频节点';
         chips.push(`<span class="desk-easycolab-h3__slot${audios.length ? ' is-ready' : ''}"><b>声纹 &lt;Audio 1&gt;</b><em>${audioName}</em></span>`);
       } else if (mode?.id === 'fl2va') {
@@ -1069,9 +1208,10 @@
     }
 
     async function uploadSources(s, mode) {
-      const result = { image: [], audio: [] };
+      const result = { image: [], audio: [], video: [] };
       const maxImages = Number(mode?.max_images || 0);
       const maxAudios = Number(mode?.max_audios || 0);
+      const maxVideos = Number(mode?.max_videos || 0);
 
       if (maxImages > 0) {
         const refs = getImageReferences(s.id);
@@ -1083,6 +1223,21 @@
           if (!source) continue;
           const blob = await api.sourceBlob(source, 'image');
           result.image.push(await api.upload(blob, ref.name || 'reference.png'));
+        }
+      }
+
+      if (maxVideos > 0) {
+        const videoNodes = incoming(s, 'video');
+        if (videoNodes.length > maxVideos) {
+          throw new Error(`当前模式最多支持 ${maxVideos} 段参考视频`);
+        }
+        for (const videoNode of videoNodes) {
+          const src = String(videoNode.mediaUrl || videoNode.videoUrl || '').trim();
+          if (!src) {
+            throw new Error('已连接的参考视频节点尚未导入视频内容');
+          }
+          const blob = await api.sourceBlob(src, 'video');
+          result.video.push(await api.upload(blob, videoNode.mediaName || 'guide_video.mp4'));
         }
       }
 
@@ -1102,11 +1257,19 @@
         }
       }
 
+      if (mode?.id === 'motion_transfer') {
+        if (!result.video.length) {
+          throw new Error('视频动作复刻模式需要连接 1 段参考动作视频 (<Video 1>)');
+        }
+        if (!result.image.length) {
+          throw new Error('视频动作复刻模式需要至少连接 1 张目标角色参考图 (<Picture 1>)');
+        }
+      }
       if (mode?.id === 'fl2va' && !result.image.length) {
         throw new Error('首尾帧模式需要至少连接 1 张参考图');
       }
-      if (mode?.id === 'multiref' && !result.image.length && !result.audio.length) {
-        throw new Error('多图参考模式需要至少连接 1 张参考图或 1 段音频');
+      if (mode?.id === 'multiref' && !result.image.length && !result.audio.length && !result.video.length) {
+        throw new Error('多参考模式需要至少连接 1 张参考图、1 段参考视频或 1 段音频');
       }
       if (mode?.id === 'i2i_edit' && !result.image.length) {
         throw new Error('指令修图模式需要至少连接 1 张参考图');
@@ -1225,6 +1388,7 @@
       const s = sessions.get(id);
       if (!s || s.pending || M.active(s.node.status)) return;
       s.progressStartedAt = Date.now();
+      let enteredSubmit = false;
       try {
         if (!catalog) await loadCatalog();
         if (!catalog?.configured) {
@@ -1243,7 +1407,12 @@
         const inlineNeg = item.supports_negative ? String(s.node.parameters?.negative_prompt || '').trim() : '';
         const negativePrompt = [...connectedNeg, ...(inlineNeg ? [inlineNeg] : [])].join('\n\n');
 
+        enteredSubmit = true;
         s.pending = true;
+        s.epoch = (s.epoch || 0) + 1;
+        clearTimeout(s.timer);
+        s.node.jobId = '';
+        s.job = null;
         s.node.status = 'submitting';
         s.notice = '';
         paint(s);
@@ -1291,6 +1460,17 @@
             parameters.corrector_start_step = Number(paramValue(s.node, item, 'corrector_start_step') ?? 0);
             parameters.corrector_end_step = Number(paramValue(s.node, item, 'corrector_end_step') ?? -1);
           }
+          if (item.supports_tara) {
+            parameters.tara_enabled = paramValue(s.node, item, 'tara_enabled') !== false;
+            parameters.tara_lora_strength = Number(paramValue(s.node, item, 'tara_lora_strength') ?? 1.0);
+            parameters.tara_strength = Number(paramValue(s.node, item, 'tara_strength') ?? 2.0);
+            parameters.tara_window_seconds = Number(paramValue(s.node, item, 'tara_window_seconds') ?? 0.20);
+            parameters.tara_falloff_seconds = Number(paramValue(s.node, item, 'tara_falloff_seconds') ?? 0.25);
+            parameters.tara_max_penalty = Number(paramValue(s.node, item, 'tara_max_penalty') ?? 6.0);
+          }
+          if (Number(mode?.max_videos || 0) > 0) {
+            parameters.keep_ref_video_audio = paramValue(s.node, item, 'keep_ref_video_audio') === true;
+          }
         }
 
         const reply = await api.submit({
@@ -1302,6 +1482,7 @@
           parameters,
           image_upload_tokens: tokens.image,
           audio_upload_tokens: tokens.audio,
+          video_upload_tokens: tokens.video,
           telegram_enabled: s.node.telegramEnabled,
           auto_sleep: s.node.parameters?.auto_sleep === true
         });
@@ -1309,9 +1490,16 @@
         s.node.jobId = reply.task_id;
         s.node.resultJobId = '';
         s.node.status = reply.status || 'queued';
+        feedback(s, '任务已提交，等待云端执行');
         saveState();
       } catch (error) {
         if (live(s)) {
+          if (!enteredSubmit) {
+            s.epoch = (s.epoch || 0) + 1;
+            clearTimeout(s.timer);
+            s.node.jobId = '';
+            s.job = null;
+          }
           s.node.status = 'failed';
           s.notice = error.message;
           feedback(s, error.message, 'error');
@@ -1342,7 +1530,7 @@
         }
         return true;
       }
-      if (key === 'task_mode' || key === 'corrector_enabled') {
+      if (key === 'task_mode' || key === 'corrector_enabled' || key === 'tara_enabled') {
         node.parameters[key] = input.type === 'checkbox' ? input.checked : input.value;
         return true;
       }
@@ -1524,6 +1712,32 @@
       if (s?.job?.result_files?.length && !s.publishing) {
         publish(s, s.job, to).catch(error => feedback(s, error.message, 'error'));
       }
+      const targetSession = sessions.get(to);
+      const src = getNodeState?.(from);
+      if (targetSession && live(targetSession) && (src?.type === 'video' || src?.type === 'audio')) {
+        const item = selected(targetSession.node);
+        const mode = modeFor(targetSession.node, item);
+        if (src.type === 'video' && supportsVideoRef(item) && !(Number(mode?.max_videos || 0) > 0)) {
+          const nextMode = preferredVideoMode(item);
+          if (nextMode) {
+            targetSession.node.parameters.task_mode = nextMode.id;
+            renderCatalog(targetSession);
+            saveState?.();
+            graphChanged();
+            return;
+          }
+        }
+        if (src.type === 'audio' && item?.kind === 'video' && item?.supports_audio_ref && !(Number(mode?.max_audios || 0) > 0)) {
+          const nextMode = (item.modes || []).find(m => Number(m?.max_audios || 0) > 0);
+          if (nextMode) {
+            targetSession.node.parameters.task_mode = nextMode.id;
+            renderCatalog(targetSession);
+            saveState?.();
+            graphChanged();
+            return;
+          }
+        }
+      }
       graphChanged();
     }
 
@@ -1559,7 +1773,12 @@
       getCancelableTasks,
       showStatus: id => {
         const s = sessions.get(id);
-        if (s && (s.job || s.notice)) feedback(s, s.notice || '');
+        if (!s) return;
+        if (s.pending) {
+          feedback(s, s.notice || '正在上传参考素材并提交任务');
+          return;
+        }
+        if (s.job || s.notice) feedback(s, s.notice || '');
       },
       connections: {
         targets: M.targets,

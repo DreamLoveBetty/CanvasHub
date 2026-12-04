@@ -4,8 +4,12 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
+import os
 import posixpath
 import re
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -23,6 +27,7 @@ from ..provider_easycolab_h3 import (
     static_catalog_models,
 )
 from ..storage_paths import write_obsidian_prompt_sidecar
+from ..video_edit.media import locate as locate_media_tool
 
 
 TASK_TYPES = {"image": "easycolab-h3-image", "video": "easycolab-h3-video"}
@@ -144,6 +149,8 @@ class EasyColabH3Service:
         send_document,
         probe_video_metadata=None,
         colab_runtime=None,
+        ref_audio_dir: Path | str | None = None,
+        ffmpeg_bin: str | None = None,
     ):
         self.get_config = get_config
         self.create_task = create_task
@@ -157,6 +164,8 @@ class EasyColabH3Service:
         self.send_document = send_document
         self.probe_video_metadata = probe_video_metadata
         self.colab_runtime = colab_runtime
+        self.ref_audio_dir = Path(ref_audio_dir) if ref_audio_dir else None
+        self._ffmpeg_bin = str(ffmpeg_bin or "").strip()
         self._uploads: dict[str, tuple[bytes, str, str, float]] = {}
         self._lock = threading.Lock()
         self._catalog_poll_lock = threading.Lock()
@@ -606,12 +615,12 @@ class EasyColabH3Service:
         if not content or len(content) > MAX_UPLOAD:
             raise ValueError("素材为空或超过 200 MB")
         kind = str(mime or "").split("/", 1)[0].lower()
-        if kind not in {"image", "audio"}:
-            raise ValueError("Colab 云端 H3 仅支持图像和音频素材")
+        if kind not in {"image", "audio", "video"}:
+            raise ValueError("Colab 云端 H3 仅支持图像、音频和视频素材")
         suffix = Path(filename or "").suffix.lower()
         if not re.fullmatch(r"\.[a-z0-9]{1,8}", suffix):
             suffix = mimetypes.guess_extension(str(mime or "").split(";", 1)[0].strip()) or (
-                ".png" if kind == "image" else ".wav"
+                ".png" if kind == "image" else (".wav" if kind == "audio" else ".mp4")
             )
         clean_name = f"easycolab-h3-input-{uuid.uuid4().hex[:12]}{suffix}"
         token = uuid.uuid4().hex
@@ -644,6 +653,210 @@ class EasyColabH3Service:
             parsed = default
         return max(minimum, min(maximum, parsed))
 
+    @staticmethod
+    def _parse_bool(value: Any, default: bool = False) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        if isinstance(value, str):
+            norm = value.strip().lower()
+            if norm in {"1", "true", "yes", "on"}:
+                return True
+            if norm in {"0", "false", "no", "off"}:
+                return False
+        return default
+
+    def _resolve_ffmpeg(self) -> str | None:
+        if self._ffmpeg_bin:
+            candidate = Path(self._ffmpeg_bin)
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+            found = shutil.which(self._ffmpeg_bin)
+            if found and Path(found).is_file() and os.access(found, os.X_OK):
+                return found
+            return None
+        return locate_media_tool("ffmpeg", "FFMPEG_PATH")
+
+    def _ref_audio_root(self) -> Path:
+        if self.ref_audio_dir is not None:
+            return self.ref_audio_dir
+        return Path(self.daily_output_dir()) / ".ref_audio_tmp"
+
+    def _ref_audio_path(self, task_id: str) -> Path | None:
+        clean_id = str(task_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{4,96}", clean_id):
+            return None
+        return self._ref_audio_root() / f"{clean_id}.m4a"
+
+    def _stage_ref_video_audio(self, task_id: str, video_b64: str, filename: str) -> str:
+        dest = self._ref_audio_path(task_id)
+        if dest is None or not video_b64:
+            return "extract_failed"
+        ffmpeg = self._resolve_ffmpeg()
+        if not ffmpeg:
+            return "ffmpeg_unavailable"
+        part = dest.with_name(f"{dest.stem}.part.m4a")
+        try:
+            raw_bytes = base64.b64decode(video_b64)
+            if not raw_bytes:
+                return "extract_failed"
+            suffix = Path(str(filename or "")).suffix.lower()
+            safe_ext = suffix if suffix in {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"} else ".mp4"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                src_path = Path(tmp_dir) / f"src{safe_ext}"
+                src_path.write_bytes(raw_bytes)
+                proc = subprocess.run(
+                    [
+                        ffmpeg,
+                        "-hide_banner",
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-y",
+                        "-i",
+                        str(src_path),
+                        "-vn",
+                        "-map",
+                        "0:a:0",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "192k",
+                        "-ac",
+                        "2",
+                        "-ar",
+                        "48000",
+                        str(part),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            if proc.returncode == 0 and part.is_file() and part.stat().st_size > 0:
+                part.replace(dest)
+                return "staged"
+            part.unlink(missing_ok=True)
+            stderr_lower = str(proc.stderr or "").lower()
+            if (
+                "matches no streams" in stderr_lower
+                or "does not contain any stream" in stderr_lower
+                or "stream map '0:a:0'" in stderr_lower
+            ):
+                return "source_has_no_audio"
+            return "extract_failed"
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            part.unlink(missing_ok=True)
+            return "extract_failed"
+
+    def _mux_ref_audio(self, video_path: Path, ref_audio_path: Path) -> bool:
+        ffmpeg = self._resolve_ffmpeg()
+        if (
+            not ffmpeg
+            or not video_path.is_file()
+            or not ref_audio_path.is_file()
+            or ref_audio_path.stat().st_size <= 0
+        ):
+            return False
+        ext = video_path.suffix.lower()
+        if ext == ".webm":
+            mux_tmp = video_path.with_name(f"{video_path.stem}.mux.webm")
+            codec_args = ["-c:v", "copy", "-af", "apad", "-c:a", "libopus", "-b:a", "192k", "-shortest"]
+        else:
+            out_ext = ext if ext in {".mp4", ".mov", ".m4v"} else ".mp4"
+            mux_tmp = video_path.with_name(f"{video_path.stem}.mux{out_ext}")
+            codec_args = [
+                "-c:v",
+                "copy",
+                "-af",
+                "apad",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-shortest",
+                "-movflags",
+                "+faststart",
+            ]
+        try:
+            proc = subprocess.run(
+                [
+                    ffmpeg,
+                    "-hide_banner",
+                    "-nostdin",
+                    "-v",
+                    "error",
+                    "-y",
+                    "-i",
+                    str(video_path),
+                    "-i",
+                    str(ref_audio_path),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    *codec_args,
+                    str(mux_tmp),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if proc.returncode == 0 and mux_tmp.is_file() and mux_tmp.stat().st_size > 0:
+                mux_tmp.replace(video_path)
+                return True
+            mux_tmp.unlink(missing_ok=True)
+            return False
+        except (subprocess.TimeoutExpired, OSError):
+            mux_tmp.unlink(missing_ok=True)
+            return False
+
+    def _cleanup_ref_audio(self, task_id: str) -> None:
+        dest = self._ref_audio_path(task_id)
+        if dest is None:
+            return
+        try:
+            dest.unlink(missing_ok=True)
+            dest.with_name(f"{dest.stem}.part.m4a").unlink(missing_ok=True)
+            if self.ref_audio_dir is None and dest.parent.name == ".ref_audio_tmp" and dest.parent.is_dir():
+                try:
+                    dest.parent.rmdir()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def _prune_stale_ref_audio(
+        self,
+        *,
+        active_task_ids: set[str] | None = None,
+        max_age_seconds: float = 86400.0,
+    ) -> None:
+        root = self.ref_audio_dir
+        if root is None or not root.is_dir():
+            return
+        keep = active_task_ids or set()
+        cutoff = time.time() - max(60.0, float(max_age_seconds))
+        try:
+            for item in root.iterdir():
+                if not item.is_file() or item.suffix.lower() != ".m4a":
+                    continue
+                tid = item.name[: -len(".part.m4a")] if item.name.endswith(".part.m4a") else item.stem
+                if tid in keep:
+                    continue
+                try:
+                    if item.stat().st_mtime < cutoff:
+                        item.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
     def _prepare(self, data: dict[str, Any]) -> tuple[str, str, dict[str, Any], dict[str, Any], dict[str, Any]]:
         if not isinstance(data, dict):
             raise ValueError("请求必须为对象")
@@ -668,15 +881,19 @@ class EasyColabH3Service:
 
         image_tokens = data.get("image_upload_tokens") or []
         audio_tokens = data.get("audio_upload_tokens") or []
-        if not isinstance(image_tokens, list) or not isinstance(audio_tokens, list):
+        video_tokens = data.get("video_upload_tokens") or []
+        if not isinstance(image_tokens, list) or not isinstance(audio_tokens, list) or not isinstance(video_tokens, list):
             raise ValueError("素材列表格式无效")
 
         max_images = int(mode_spec.get("max_images") or 0)
         max_audios = int(mode_spec.get("max_audios") or 0)
+        max_videos = int(mode_spec.get("max_videos") or 0)
         if max_images > 0 and len(image_tokens) > max_images:
             raise ValueError(f"当前模式最多支持 {max_images} 张参考图")
         if max_audios > 0 and len(audio_tokens) > max_audios:
             raise ValueError(f"当前模式最多支持 {max_audios} 段参考音频")
+        if max_videos > 0 and len(video_tokens) > max_videos:
+            raise ValueError(f"当前模式最多支持 {max_videos} 段参考视频")
 
         images_b64: list[str] = []
         for token in image_tokens[:max_images]:
@@ -690,10 +907,22 @@ class EasyColabH3Service:
             audio_b64 = base64.b64encode(raw_audio).decode("ascii")
             audio_name = clean_audio_name
 
+        video_b64: str | None = None
+        video_name: str | None = None
+        if max_videos > 0 and video_tokens:
+            raw_video, clean_video_name = self._consume_upload(video_tokens[0], "video")
+            video_b64 = base64.b64encode(raw_video).decode("ascii")
+            video_name = clean_video_name
+
         if task_mode == "fl2va" and not images_b64:
             raise ValueError("首尾帧模式需要至少连接 1 张参考图")
-        if task_mode == "multiref" and not images_b64 and not audio_b64:
-            raise ValueError("多图参考模式需要至少连接 1 张参考图或 1 段声纹音频")
+        if task_mode == "motion_transfer":
+            if not video_b64:
+                raise ValueError("视频动作复刻模式需要连接 1 段参考动作视频 (<Video 1>)")
+            if not images_b64:
+                raise ValueError("视频动作复刻模式需要至少连接 1 张目标角色参考图 (<Picture 1>)")
+        if task_mode == "multiref" and not images_b64 and not audio_b64 and not video_b64:
+            raise ValueError("多参考模式需要至少连接 1 张参考图、1 段参考视频或 1 段声纹音频")
         if task_mode == "i2i_edit" and not images_b64:
             raise ValueError("指令修图模式需要至少连接 1 张参考图")
 
@@ -814,18 +1043,74 @@ class EasyColabH3Service:
                     "corrector_start_step": corr_start,
                     "corrector_end_step": corr_end,
                 })
+
+            if spec.get("supports_tara"):
+                tara_enabled = bool(incoming.get("tara_enabled", defaults.get("tara_enabled", True)))
+                tara_lora_strength = self._parse_float(
+                    incoming.get("tara_lora_strength", defaults.get("tara_lora_strength", 1.0)),
+                    1.0,
+                    0.0,
+                    2.0,
+                )
+                tara_strength = self._parse_float(
+                    incoming.get("tara_strength", defaults.get("tara_strength", 2.0)),
+                    2.0,
+                    0.0,
+                    6.0,
+                )
+                tara_window_seconds = self._parse_float(
+                    incoming.get("tara_window_seconds", defaults.get("tara_window_seconds", 0.20)),
+                    0.20,
+                    0.05,
+                    2.0,
+                )
+                tara_falloff_seconds = self._parse_float(
+                    incoming.get("tara_falloff_seconds", defaults.get("tara_falloff_seconds", 0.25)),
+                    0.25,
+                    0.05,
+                    2.0,
+                )
+                tara_max_penalty = self._parse_float(
+                    incoming.get("tara_max_penalty", defaults.get("tara_max_penalty", 6.0)),
+                    6.0,
+                    0.0,
+                    20.0,
+                )
+                tara_fields = {
+                    "tara_enabled": tara_enabled,
+                    "tara_lora_strength": tara_lora_strength,
+                    "tara_strength": tara_strength,
+                    "tara_window_seconds": tara_window_seconds,
+                    "tara_falloff_seconds": tara_falloff_seconds,
+                    "tara_max_penalty": tara_max_penalty,
+                }
+                payload.update(tara_fields)
+                public_params.update(tara_fields)
         else:
             payload["num_inference_steps"] = 6
             public_params["num_inference_steps"] = 6
 
-        if task_mode == "multiref":
+        if task_mode in {"multiref", "motion_transfer"}:
             if images_b64:
                 payload["ref_images_base64"] = images_b64
                 public_params["reference_image_count"] = len(images_b64)
+            if video_b64:
+                payload["ref_video_base64"] = video_b64
+                payload["ref_video_filename"] = video_name or "guide_video.mp4"
+                public_params["reference_video_attached"] = True
             if audio_b64:
                 payload["ref_audio_base64"] = audio_b64
                 payload["ref_audio_filename"] = audio_name or "voice_seed.wav"
                 public_params["reference_audio_attached"] = True
+            if kind == "video" and max_videos > 0:
+                raw_keep = incoming.get("keep_ref_video_audio", data.get("keep_ref_video_audio"))
+                default_keep = bool(defaults.get("keep_ref_video_audio", False))
+                keep_ref_audio = (
+                    default_keep
+                    if raw_keep is None
+                    else self._parse_bool(raw_keep, default=default_keep)
+                )
+                public_params["keep_ref_video_audio"] = bool(keep_ref_audio and bool(video_b64))
         elif task_mode in {"fl2va", "i2i_edit"}:
             if len(images_b64) >= 1:
                 payload["first_frame_base64"] = images_b64[0]
@@ -892,6 +1177,12 @@ class EasyColabH3Service:
             params["negative_prompt"] = public_params["negative_prompt"]
         if data.get("auto_sleep") is True or (isinstance(data.get("parameters"), dict) and data["parameters"].get("auto_sleep") is True):
             params["auto_sleep"] = True
+        if public_params.get("keep_ref_video_audio") and body.get("ref_video_base64"):
+            params["ref_video_audio_status"] = self._stage_ref_video_audio(
+                local_id,
+                str(body["ref_video_base64"]),
+                str(body.get("ref_video_filename") or "guide_video.mp4"),
+            )
         try:
             with self._lock:
                 self._active_tasks.add(local_id)
@@ -900,6 +1191,7 @@ class EasyColabH3Service:
         except Exception:
             with self._lock:
                 self._active_tasks.discard(local_id)
+            self._cleanup_ref_audio(local_id)
             self._slots.release()
             raise
         return {"ok": True, "task_id": local_id, "status": "queued", "type": TASK_TYPES[kind]}
@@ -1086,6 +1378,8 @@ class EasyColabH3Service:
             lines.append(f"Soundscape: {inner['soundscape_prompt']}")
         if inner.get("music_prompt"):
             lines.append(f"Music: {inner['music_prompt']}")
+        if inner.get("keep_ref_video_audio"):
+            lines.append("Keep Ref Video Audio: true")
         if params.get("negative_prompt"):
             lines.append(f"Negative: {params['negative_prompt']}")
         return "\n".join(part for part in lines if part) + "\n"
@@ -1096,8 +1390,19 @@ class EasyColabH3Service:
         task: dict[str, Any],
         payload: dict[str, Any],
         client: EasyColabH3Client,
+        *,
+        archive_meta: dict[str, Any] | None = None,
     ) -> list[Path]:
-        kind = str((task.get("params") or {}).get("kind") or "video")
+        params = task.get("params") if isinstance(task.get("params"), dict) else {}
+        inner = params.get("parameters") if isinstance(params.get("parameters"), dict) else {}
+        kind = str(params.get("kind") or "video")
+        want_ref_audio = (kind == "video") and bool(
+            inner.get("keep_ref_video_audio") or params.get("keep_ref_video_audio")
+        )
+        ref_audio_path = self._ref_audio_path(task_id) if want_ref_audio else None
+        has_staged_audio = bool(
+            ref_audio_path and ref_audio_path.is_file() and ref_audio_path.stat().st_size > 0
+        )
         items = self._result_items(payload)
         if not items:
             raise RuntimeError("Colab 云端任务已完成但未返回输出文件")
@@ -1105,6 +1410,8 @@ class EasyColabH3Service:
         folder.mkdir(parents=True, exist_ok=True)
         sidecar = self._sidecar_text(task)
         paths: list[Path] = []
+        mux_ok_count = 0
+        mux_fail_count = 0
         for index, item in enumerate(items[:8], 1):
             media_ref = str(item.get("video_url") or item.get("filename") or "").strip()
             content, mime, resolved = client.download_media(media_ref, MAX_OUTPUT[kind])
@@ -1113,11 +1420,30 @@ class EasyColabH3Service:
             temp = path.with_suffix(path.suffix + ".part")
             temp.write_bytes(content)
             temp.replace(path)
+            if want_ref_audio and has_staged_audio and ref_audio_path is not None:
+                if self._mux_ref_audio(path, ref_audio_path):
+                    mux_ok_count += 1
+                else:
+                    mux_fail_count += 1
             txt_path = path.with_suffix(".txt")
             txt_path.write_text(sidecar, encoding="utf-8")
             if callable(self.write_prompt_sidecar):
                 self.write_prompt_sidecar(path, sidecar, txt_path=txt_path)
             paths.append(path)
+        if archive_meta is not None and want_ref_audio:
+            if has_staged_audio:
+                if mux_ok_count > 0 and mux_fail_count == 0:
+                    archive_meta["ref_video_audio_preserved"] = True
+                    archive_meta["ref_video_audio_status"] = "preserved"
+                elif mux_ok_count > 0:
+                    archive_meta["ref_video_audio_preserved"] = True
+                    archive_meta["ref_video_audio_status"] = "partial_mux_failed"
+                else:
+                    archive_meta["ref_video_audio_preserved"] = False
+                    archive_meta["ref_video_audio_status"] = "mux_failed"
+            elif params.get("ref_video_audio_status") == "staged":
+                archive_meta["ref_video_audio_preserved"] = False
+                archive_meta["ref_video_audio_status"] = "staged_audio_missing"
         return paths
 
     def _update_result_metadata(
@@ -1129,6 +1455,7 @@ class EasyColabH3Service:
         *,
         model_load_seconds: float | None = None,
         archive_seconds: float | None = None,
+        archive_meta: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         task = self.get_task(task_id) or {}
         params = dict(task.get("params") or {})
@@ -1148,6 +1475,11 @@ class EasyColabH3Service:
             params["model_load_seconds"] = round(float(model_load_seconds), 1)
         if archive_seconds is not None and float(archive_seconds) >= 0.1:
             params["archive_seconds"] = round(float(archive_seconds), 1)
+        if archive_meta:
+            if "ref_video_audio_preserved" in archive_meta:
+                params["ref_video_audio_preserved"] = bool(archive_meta["ref_video_audio_preserved"])
+            if archive_meta.get("ref_video_audio_status"):
+                params["ref_video_audio_status"] = str(archive_meta["ref_video_audio_status"])
         if kind == "video" and callable(self.probe_video_metadata):
             try:
                 meta = self.probe_video_metadata(primary_path) or {}
@@ -1189,6 +1521,17 @@ class EasyColabH3Service:
                     parts.append(f"下载归档 {float(arch_sec):.1f}s")
             except (TypeError, ValueError):
                 pass
+        if params.get("ref_video_audio_preserved") is True:
+            parts.append("已保留参考视频原声")
+        elif params.get("ref_video_audio_status") == "source_has_no_audio":
+            parts.append("参考视频无音轨，保留云端音频")
+        elif params.get("ref_video_audio_status") in {
+            "mux_failed",
+            "extract_failed",
+            "ffmpeg_unavailable",
+            "staged_audio_missing",
+        }:
+            parts.append("原声合入未生效，保留云端音频")
         timing_suffix = f"（{'，'.join(parts)}）" if parts else ""
         if telegram_sent:
             return f"Colab MiniMax H3 生成完成，已发送 Telegram{timing_suffix}"
@@ -1267,7 +1610,8 @@ class EasyColabH3Service:
                     task = self.get_task(task_id) or task
                     kind = str((task.get("params") or {}).get("kind") or "video")
                     archive_start = time.monotonic()
-                    paths = self._archive(task_id, task, result, client)
+                    archive_meta: dict[str, Any] = {}
+                    paths = self._archive(task_id, task, result, client, archive_meta=archive_meta)
                     archive_seconds = round(time.monotonic() - archive_start, 1)
                     if (self.get_task(task_id) or {}).get("status") == "canceled":
                         return
@@ -1278,6 +1622,7 @@ class EasyColabH3Service:
                         result,
                         model_load_seconds=model_load_seconds,
                         archive_seconds=archive_seconds,
+                        archive_meta=archive_meta,
                     )
                     names = [p.name for p in paths]
                     self.update_task(
@@ -1327,6 +1672,12 @@ class EasyColabH3Service:
                     task_id, "failed", error=message, stage="failed", progress_text=message, progress=100
                 )
         finally:
+            try:
+                final_task = self.get_task(task_id)
+                if not final_task or final_task.get("status") in TERMINAL:
+                    self._cleanup_ref_audio(task_id)
+            except Exception:
+                pass
             with self._lock:
                 self._active_tasks.discard(task_id)
                 no_other_active = len(self._active_tasks) == 0
@@ -1351,8 +1702,10 @@ class EasyColabH3Service:
                 self.update_task(
                     task["task_id"], "failed", error="服务重启前未确认 Colab 云端任务 ID，请重新提交"
                 )
+                self._cleanup_ref_audio(task["task_id"])
             else:
                 pending.append(task["task_id"])
+        self._prune_stale_ref_audio(active_task_ids=set(pending))
         if not pending:
             return
         with self._lock:

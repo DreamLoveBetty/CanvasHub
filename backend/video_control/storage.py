@@ -72,6 +72,12 @@ class Store:
             db.execute('UPDATE jobs SET data=? WHERE id=?', (json.dumps(job), ident))
         return job
 
+    def recent(self, limit=50):
+        safe_limit = max(1, min(500, int(limit or 50)))
+        with self.db() as db:
+            rows = db.execute('SELECT data FROM jobs ORDER BY rowid DESC LIMIT ?', (safe_limit,)).fetchall()
+        return [json.loads(raw) for (raw,) in rows]
+
     def artifact(self, ident, name):
         job = self.get(ident)
         if name not in {item['name'] for item in job['artifacts']}: raise FileNotFoundError('产物不存在')

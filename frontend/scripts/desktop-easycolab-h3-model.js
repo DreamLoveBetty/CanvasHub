@@ -12,10 +12,17 @@
   const MODEL_KINDS = Object.freeze({
     minimax_h3_image: 'image',
     minimax_h3_10eros_max: 'video',
+    minimax_h3_ref2va_tara: 'video',
     minimax_h3_sulphur3: 'video',
     minimax_h3_triprism: 'video',
     minimax_h3: 'video'
   });
+  const VIDEO_REF_MODELS = new Set([
+    'minimax_h3_ref2va_tara',
+    'minimax_h3_10eros_max',
+    'minimax_h3_triprism'
+  ]);
+  const supportsVideoRefModel = modelId => VIDEO_REF_MODELS.has(String(modelId || ''));
   const isType = type => ALL_TYPES.includes(type);
   const active = status => ['submitting', 'queued', 'processing', 'running'].includes(status);
 
@@ -61,14 +68,35 @@
     text: TYPES,
     image: TYPES,
     image_group: TYPES,
+    video: TYPES,
     audio: TYPES,
     [TYPE]: ['image', 'video']
   });
 
-  function policy(from, to) {
+  function policy(from, to, _options, edges = []) {
     const fromType = isType(from?.type) ? TYPE : from?.type;
     const toType = isType(to?.type) ? TYPE : to?.type;
     if (!targets[fromType]?.includes(toType)) return null;
+    if (
+      Array.isArray(edges)
+      && from?.id
+      && to?.id
+      && edges.some(edge => edge.from === to.id && edge.to === from.id)
+    ) {
+      return { reject: '不能在同一媒体节点与 Colab 节点之间形成双向循环连线。' };
+    }
+    if (fromType === 'video') {
+      if (!to?.modelId) {
+        return { inputRole: 'video', outputRole: 'video', single: true, replaceAllInputs: false };
+      }
+      if (modelKind(to) !== 'video') {
+        return { reject: '当前 Colab 图像模型不支持参考视频输入，请切换为 Ref2VA · TARA、10Eros-Max 或 TriPRISM 后再连线。' };
+      }
+      if (!supportsVideoRefModel(to.modelId)) {
+        return { reject: '当前视频模型不支持参考视频 (<Video 1>)，请切换为 Ref2VA · TARA、10Eros-Max 或 TriPRISM 后再连线。' };
+      }
+      return { inputRole: 'video', outputRole: 'video', single: true, replaceAllInputs: false };
+    }
     if (fromType === 'audio') {
       if (!to?.modelId) {
         return { inputRole: 'audio', outputRole: 'audio', single: true, replaceAllInputs: false };
@@ -129,6 +157,8 @@
     normalize,
     active,
     targets,
-    policy
+    policy,
+    VIDEO_REF_MODELS,
+    supportsVideoRefModel
   });
 })();

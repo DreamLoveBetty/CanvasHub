@@ -7,8 +7,8 @@
     "sha256": "53a4310c5aad922c37fa69a2cb957e8cdc7a95420b893e5982add0d808b24d6a"
    },
    "scripts/desktop-api.js": {
-    "v": "20261203-multi-log1",
-    "sha256": "878c87818890eb2315fb09d8026e42dde50efcbfbf953f9549694a8f1fa779f1"
+    "v": "20261204-video-reveal1",
+    "sha256": "a0b9c14237355a9d8fc9fed2c98f2d55a92fa207a608d86295fa6075e1cc9ba7"
    },
    "scripts/desktop-asr-api.js": {
     "v": "20261111-asr1",
@@ -27,8 +27,8 @@
     "sha256": "90145992f2c0d2c93ab6ecb9363862fe4e65eff32d8cae8fb3bbac9ff361a2a0"
    },
    "scripts/desktop-bootstrap.js": {
-    "v": "20261119-uxseq1",
-    "sha256": "5adafb2737a795f39b20f36a5f5170a3932acf49155fdab028e2853d48e6de61"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "892e16cfacb4577231fedf51fe01c6b15387de98c08d7147c28387456588f191"
    },
    "scripts/desktop-canvas-audio.js": {
     "v": "20261030-ui-polish1",
@@ -63,12 +63,12 @@
     "sha256": "7a4a997fb7e6e4a8176e5412bb2e86df3d30003afe4a10c2889908b7f0c2e659"
    },
    "scripts/desktop-canvas-cyimg.js": {
-    "v": "20261119-uxseq1",
-    "sha256": "0e9c9029525fd37fd786edea46fe4f31510f998de5e95475a24b8f10cc02c801"
+    "v": "20261204-submit-reset1",
+    "sha256": "9cdf441bd6e55ee8c1832260c49f3519b9666c309cdf696eb89cabfba213b246"
    },
    "scripts/desktop-canvas-easycolab-h3.js": {
-    "v": "20261202-audit-fix1",
-    "sha256": "07f36288049049dddafddeca3a64cbd2aac0bfaf77ceed85e3b996de605946ca"
+    "v": "20261204-colab-ref-audio1",
+    "sha256": "f94af09aa57096473e4d11a27ec2eba4d6905bdd903176864c9532afe74ca179"
    },
    "scripts/desktop-canvas-generation-config.js": {
     "v": "20261106-comfy-switches1",
@@ -183,20 +183,20 @@
     "sha256": "dca973c9cb139e7cd295325207207763b3d22af1a5b9ced67e42bf2e143c0c62"
    },
    "scripts/desktop-canvas-video-compose.js": {
-    "v": "20261111-beatfit1",
-    "sha256": "2fe300934b7d63ec6c98548e1a214a36074d21221c2a537b2a2c9cedc1215f2b"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "074618ac49c6977ebb1eb2306dc4f99668dc15ebeb15a4f623a7bcc4b1414346"
    },
    "scripts/desktop-canvas-video-control.js": {
-    "v": "20261110-compose1",
-    "sha256": "b5d9e41cd0be2a7669846d71ce2bf5d2b05f40d104270d4f60435f6ca6587d84"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "7f7a2b8b4ee50d65e435a70f3426578e5118c9d51b0cb09913d8bfeabdc9b51b"
    },
    "scripts/desktop-canvas-video-edit.js": {
     "v": "20261110-recipe1",
     "sha256": "1f4a3c224777c7fbccb61eb9312e6224b0fdb0b8e256eb9612373ed3d631f223"
    },
    "scripts/desktop-canvas-video-understand.js": {
-    "v": "20261123-video-understand1",
-    "sha256": "bc85db2faeabaa0328f462180cdd301021b42f68f4646916c514ca54572b6a4d"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "5889701672709ac30ffff0a5013692456bdd00a0db719aef4c0df41a37b0ca7d"
    },
    "scripts/desktop-canvas-viewport.js": {
     "v": "20261128-perf1",
@@ -243,12 +243,12 @@
     "sha256": "f7baaa94cc5b043214f7213d2bad0f6ac981a46a6c717a3888083f4f1df8488d"
    },
    "scripts/desktop-easycolab-h3-api.js": {
-    "v": "20261202-audit-fix1",
-    "sha256": "f9f684f67817b8dc088da18762015ec062ef27afe1cc0eee3b528b86a76e7c6c"
+    "v": "20261204-colab-video-ref1",
+    "sha256": "7c8830b17e12b30caa4b53b7a253c69b5bc9cd8bc5b6a0bac8d98b888c1cfd3e"
    },
    "scripts/desktop-easycolab-h3-model.js": {
-    "v": "20261130-colab-triprism1",
-    "sha256": "ae9566114464432b5c23d7fb4ed6a89f75e8ffeeb2f9c4b528cf686a90d4634b"
+    "v": "20261204-colab-video-ref1",
+    "sha256": "a1f31f80ba56e584a07cfdd115523eff5b4017a911e96578121127a4bf376429"
    },
    "scripts/desktop-file-results.js": {
     "v": "20261122-b5-perf1",
@@ -275,8 +275,8 @@
     "sha256": "0b97b89c447ab1040f6bb15b1955c950d0f28e35fe6c55cf4ef0fad4e73fa0ac"
    },
    "scripts/desktop-gallery-videos.js": {
-    "v": "20261105-video-actions1",
-    "sha256": "9a8dd9ec5fc9eb059b1f7261ec8baad92d0b0d05e06158c9a1f38c88c86aafb4"
+    "v": "20261204-video-reveal1",
+    "sha256": "cf3d4b8b02edbd6c14d64df5019590113b16b9fc3bff6d552e34349829264395"
    },
    "scripts/desktop-genie-fx.js": {
     "v": "20261016-genie-fx1",
@@ -379,8 +379,8 @@
     "sha256": "da89ac69f62066735ba69bf9dc544befde4e79ef67eb7ab4e5cd63b48e00671e"
    },
    "scripts/desktop-music-model.js": {
-    "v": "20261030-ui-polish1",
-    "sha256": "ea73d799801b8715450ed77221801ff0ba083ee9c7dd173819867a459277f1c6"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "0a81285c9fa92a6507597a71a751b6db5d644f3205bedfc1c53b4c2647625e31"
    },
    "scripts/desktop-music-score.js": {
     "v": "20260919-score-title2",
@@ -483,8 +483,8 @@
     "sha256": "8a6ae84c4547a02ef53ffb3b4288719b1b9ed5188d7743c05e4258a065412e7a"
    },
    "scripts/desktop-results.js": {
-    "v": "20261204-status-ui3",
-    "sha256": "5794753c7145d2d56c698392a5119405826b3f024db8dcb4e9700509668594c8"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "ab163ef743dc08f33a032adc9fa136263717fdcf204dc0a6d10a54f2aca8427f"
    },
    "scripts/desktop-runner-slider.js": {
     "v": "20261123-slime-obsidian2",
@@ -511,16 +511,16 @@
     "sha256": "48f028c3e5ff4c1ca246539806c2dcdb4ba6bd3ee690249426d0db0cc5b00d5a"
    },
    "scripts/desktop-state.js": {
-    "v": "20261119-uxseq1",
-    "sha256": "a4c4e2838779827199a3b19b876b5d46284e99a48b1cc2f256effbf12741402c"
+    "v": "20261204-status-labels1",
+    "sha256": "e12ccde474c733c1e4321628e2f57fba757c2e20b162ddba88902bb5d15860d9"
    },
    "scripts/desktop-task-output-adapter.js": {
     "v": "20261102-h3-removal1",
     "sha256": "bd1b1d97d55e14a34b73501aa705bd5ecae6f9f23840f5f2f49b644144267b6e"
    },
    "scripts/desktop-task-status-store.js": {
-    "v": "20261203-multi-log1",
-    "sha256": "232790e5cf692619ff1ccecb91f8dff5fe83c94114b1dee125ad8a5770a1f831"
+    "v": "20261204-runtime-tasks1",
+    "sha256": "050e24b0da53c102e8db66879da5818b3dfd917d7962be775df2b94d3fa4db1b"
    },
    "scripts/desktop-tasks.js": {
     "v": "20261203-multi-log1",
@@ -603,8 +603,8 @@
     "sha256": "4332d9a4e3e1404d02427dfcad960e11617acc12a9fe3bfab96e2b014e873d27"
    },
    "styles/desktop-ambient-controls.css": {
-    "v": "20261018-segment-norail1",
-    "sha256": "1f3c3bb5974c903021101831029fcbb44b98fa6feba0d0cff6aecb9dd1821e4a"
+    "v": "20261204-video-actions-ui1",
+    "sha256": "c4341d196dc8d5a9415bb00c58315f94b94bf8660ef1202c91ea02c8936729b8"
    },
    "styles/desktop-audio.css": {
     "v": "20261111-type-scale1",
@@ -631,12 +631,12 @@
     "sha256": "eb9b08273b96e662aa8c068e928d3aa353cb7d3ab8451952989378564720957e"
    },
    "styles/desktop-control-material.css": {
-    "v": "20261112-graphite-keys2",
-    "sha256": "9d80e40d92197602f3a310b7c06e8800ff0c120dc8ab28621ee6d08a8a04d8f8"
+    "v": "20261204-video-actions-ui1",
+    "sha256": "439187af740c156ca52a969669eb64e653b1883d63a1195796fbcacdc31aca17"
    },
    "styles/desktop-controls.css": {
-    "v": "20261203-gallery-fix1",
-    "sha256": "2c028818292786f6fd2ded7ae9168ce9336eece1dd2cf4caeb0751357f60912a"
+    "v": "20261204-video-actions-ui1",
+    "sha256": "d326dfd13703ebc2695924bcfa1f5e90176c08ac95a6df8de3d71de4165ea775"
    },
    "styles/desktop-creation-tools.css": {
     "v": "20261102-h3-removal1",
@@ -647,8 +647,8 @@
     "sha256": "3d5a921dfaff8d1b97b0794260c80ef2d94a364f838364c917037a2c50094431"
    },
    "styles/desktop-easycolab-h3.css": {
-    "v": "20261129-colab-direct2",
-    "sha256": "4232fb480ec0cfdec639a7cacbe03ce2644263b50c83af31f5ae5b845889063f"
+    "v": "20261204-colab-ref-audio1",
+    "sha256": "0f61daa75bd605af3860b4ea6cded0439eedc8c5c45452ccff9669f8c047f99d"
    },
    "styles/desktop-file-results.css": {
     "v": "20261122-b2-type1",
@@ -659,8 +659,8 @@
     "sha256": "f2b707b1467e77eef6ca7b125417f8b2ea13c079dc697a1327da749d08f64569"
    },
    "styles/desktop-gallery-geometry.css": {
-    "v": "20261128-plan-a-type1",
-    "sha256": "3f99f86d10bce9903d396dc944ff9d11f2ff5632cb2ae8b772b5d3fb13bb08bc"
+    "v": "20261204-video-actions-ui1",
+    "sha256": "80879e0aaa89edb268d3c2ad8be571edd031c42374db39712d5d498cbcd47511"
    },
    "styles/desktop-gallery-mio.css": {
     "v": "20261128-mio-5col1",
@@ -683,8 +683,8 @@
     "sha256": "71e360f29621ba67fa80b8d0b82770c1cba6b0c83236cf6c382cece20772026a"
    },
    "styles/desktop-graphite.css": {
-    "v": "20261204-status-ui2",
-    "sha256": "b5b99574f198387d3466605ce828a7686a84dc35d22c4197d1b3d95459b88b11"
+    "v": "20261204-video-actions-ui1",
+    "sha256": "87d53c23081c545c95300ef161d07eca9c98a8efa7494a57f1b8e2580d469722"
    },
    "styles/desktop-image-group-geometry.css": {
     "v": "20261111-type-scale1",
@@ -719,8 +719,8 @@
     "sha256": "afbdf0f73d5fa9266381f5272c19437f710f839c68d914e940fa72cf4c3bf190"
    },
    "styles/desktop-liquid.css": {
-    "v": "20261204-status-ui1",
-    "sha256": "f8d1a60ef441bb3dd13a8f78686839d729585cdbd6d9362eab14f2316f183017"
+    "v": "20261204-video-actions-ui1",
+    "sha256": "250894bee668e5671d4db1f1546b51bf5197800cd2d57391a8544f9249d18752"
    },
    "styles/desktop-lora.css": {
     "v": "20261128-gallery-italic1",
@@ -783,8 +783,8 @@
     "sha256": "d5116c6956b9518a921c993ab1db75f9c6febd56443361093909efacfdf49332"
    },
    "styles/desktop-settings-auth-geometry.css": {
-    "v": "20261204-status-ui3",
-    "sha256": "b17c799c8cdb659e8e4f10361a58c312e9a2da41d296fb0546443a005e59bd78"
+    "v": "20261204-status-ui4",
+    "sha256": "f60f98fa299f9e104f5d7e3fa53e356729f5c6827821f304553916132b65cc98"
    },
    "styles/desktop-settings-auth.css": {
     "v": "20261123-b6-polish1",
@@ -795,8 +795,8 @@
     "sha256": "e8d0477697a792594607f84bc8ba43d71191b12db435f215c2af94153622a11b"
    },
    "styles/desktop-shell.css": {
-    "v": "20261204-status-ui1",
-    "sha256": "ca6f57d67c57c2b463dd9e5c5017bb94d96ebe9d67ad3bdf71c8faa930324c18"
+    "v": "20261204-status-ui4",
+    "sha256": "13310ca7994e4c81dfacfbb84230e1639b9011086a816e357289ab628cc6251e"
    },
    "styles/desktop-tokens.css": {
     "v": "20261204-status-ui1",

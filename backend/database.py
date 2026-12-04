@@ -402,6 +402,44 @@ def get_all_tasks(limit=50, offset=0):
         return tasks
 
 
+ACTIVE_RUNTIME_STATUSES = (
+    'pending',
+    'queued',
+    'submitting',
+    'preparing',
+    'processing',
+    'running',
+    'cancelling',
+    'fallback_running',
+)
+
+
+def get_recent_runtime_tasks(since_ts=0, limit=60):
+    """Query active tasks and tasks created/finished since since_ts, newest first."""
+    safe_limit = max(1, min(500, int(limit or 60)))
+    safe_since = max(0, int(since_ts or 0))
+    placeholders = ', '.join('?' for _ in ACTIVE_RUNTIME_STATUSES)
+    with get_db() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT * FROM tasks
+            WHERE status IN ({placeholders})
+               OR created_at >= ?
+               OR finished_at >= ?
+            ORDER BY COALESCE(finished_at, updated_at, created_at, 0) DESC, created_at DESC
+            LIMIT ?
+            """,
+            (*ACTIVE_RUNTIME_STATUSES, safe_since, safe_since, safe_limit),
+        ).fetchall()
+        tasks = []
+        for row in rows:
+            task = dict(row)
+            task['params'] = json.loads(task['params']) if task['params'] else {}
+            task['result_files'] = _decode_json_list(task.get('result_files'))
+            tasks.append(task)
+        return tasks
+
+
 def recent_task_durations(task_type, limit=200):
     """Recent successful runs of one task type as (params, seconds), newest first."""
     with get_db() as conn:

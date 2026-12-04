@@ -1204,6 +1204,379 @@ class EasyColabH3ProviderTests(unittest.TestCase):
         self.assertTrue(all(not s.startswith("EasyColab") and "EasyColab" not in s for s in recorded_statuses))
         self.assertEqual(sent_captions, ["Colab 云端 · TriPRISM"])
 
+    def test_ref2va_tara_catalog_upload_and_prepare(self):
+        from backend.provider_easycolab_h3 import MODEL_CATALOG
+
+        tara = MODEL_CATALOG["minimax_h3_ref2va_tara"]
+        self.assertEqual(tara["kind"], "video")
+        self.assertEqual(tara["default_mode"], "motion_transfer")
+        self.assertTrue(tara["supports_video_ref"])
+        self.assertTrue(tara["supports_tara"])
+        tara_modes = {m["id"]: m for m in tara["modes"]}
+        self.assertEqual(tara_modes["motion_transfer"]["max_videos"], 1)
+        self.assertEqual(tara_modes["motion_transfer"]["max_images"], 9)
+
+        for vid_model in ("minimax_h3_10eros_max", "minimax_h3_triprism"):
+            spec = MODEL_CATALOG[vid_model]
+            self.assertTrue(spec["supports_video_ref"])
+            modes = {m["id"]: m for m in spec["modes"]}
+            self.assertEqual(modes["multiref"]["max_videos"], 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = EasyColabH3Service(
+                get_config=lambda: {"effective_base_url": "https://demo.gradio.live", "effective_password": "pw"},
+                create_task=lambda *a, **kw: None,
+                get_task=lambda tid: None,
+                get_all_tasks=lambda limit=5000: [],
+                update_task=lambda *a, **kw: None,
+                update_task_status=lambda *a, **kw: None,
+                update_task_fields=lambda *a, **kw: None,
+                daily_output_dir=lambda: Path(tmp),
+                send_document=lambda *a, **kw: None,
+            )
+
+            vid_up = svc.upload(b"\x00\x00\x00\x18ftypmp42dance", "dance.mp4", "video/mp4")
+            img_up = svc.upload(b"\x89PNG\r\n\x1a\nchar", "hero.png", "image/png")
+            with self.assertRaisesRegex(ValueError, "仅支持图像、音频和视频"):
+                svc.upload(b"%PDF-1.4", "doc.pdf", "application/pdf")
+
+            # motion_transfer requires both reference video and reference image.
+            with self.assertRaisesRegex(ValueError, "参考动作视频"):
+                svc._prepare({
+                    "model_id": "minimax_h3_ref2va_tara",
+                    "task_mode": "motion_transfer",
+                    "prompt": "test prompt",
+                    "image_upload_tokens": [img_up["upload_token"]],
+                })
+            with self.assertRaisesRegex(ValueError, "目标角色参考图"):
+                svc._prepare({
+                    "model_id": "minimax_h3_ref2va_tara",
+                    "task_mode": "motion_transfer",
+                    "prompt": "test prompt",
+                    "video_upload_tokens": [vid_up["upload_token"]],
+                })
+
+            kind, _, _, body, pub = svc._prepare({
+                "model_id": "minimax_h3_ref2va_tara",
+                "task_mode": "motion_transfer",
+                "prompt": "Replace dancer in <Video 1> with <Picture 1>",
+                "image_upload_tokens": [img_up["upload_token"]],
+                "video_upload_tokens": [vid_up["upload_token"]],
+                "parameters": {
+                    "tara_enabled": True,
+                    "tara_lora_strength": 1.25,
+                    "tara_strength": 3.5,
+                    "tara_window_seconds": 0.30,
+                    "tara_falloff_seconds": 0.40,
+                    "tara_max_penalty": 9.0,
+                },
+            })
+            self.assertEqual(kind, "video")
+            self.assertIn("ref_video_base64", body)
+            self.assertTrue(body["ref_video_filename"].endswith(".mp4"))
+            self.assertEqual(len(body["ref_images_base64"]), 1)
+            self.assertEqual(body["tara_lora_strength"], 1.25)
+            self.assertEqual(body["tara_strength"], 3.5)
+            self.assertTrue(pub["reference_video_attached"])
+            self.assertEqual(pub["reference_image_count"], 1)
+
+            # 10Eros-Max multiref also accepts video-only input cleanly.
+            _, _, _, eros_body, eros_pub = svc._prepare({
+                "model_id": "minimax_h3_10eros_max",
+                "task_mode": "multiref",
+                "prompt": "Continue motion from <Video 1>",
+                "video_upload_tokens": [vid_up["upload_token"]],
+            })
+            self.assertIn("ref_video_base64", eros_body)
+            self.assertNotIn("ref_images_base64", eros_body)
+            self.assertTrue(eros_pub["reference_video_attached"])
+
+    def test_keep_ref_video_audio_parameter_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = EasyColabH3Service(
+                get_config=lambda: {"effective_base_url": "https://demo.gradio.live", "effective_password": "pw"},
+                create_task=lambda *a, **kw: None,
+                get_task=lambda tid: None,
+                get_all_tasks=lambda limit=5000: [],
+                update_task=lambda *a, **kw: None,
+                update_task_status=lambda *a, **kw: None,
+                update_task_fields=lambda *a, **kw: None,
+                daily_output_dir=lambda: Path(tmp),
+                send_document=lambda *a, **kw: None,
+            )
+            vid_up = svc.upload(b"\x00\x00\x00\x18ftypmp42dance", "dance.mp4", "video/mp4")
+            img_up = svc.upload(b"\x89PNG\r\n\x1a\nchar", "hero.png", "image/png")
+
+            # Ref2VA · TARA defaults keep_ref_video_audio=True when <Video 1> is connected, never leaked upstream.
+            _, _, _, body, pub = svc._prepare({
+                "model_id": "minimax_h3_ref2va_tara",
+                "task_mode": "motion_transfer",
+                "prompt": "Transfer motion from <Video 1> to <Picture 1>",
+                "image_upload_tokens": [img_up["upload_token"]],
+                "video_upload_tokens": [vid_up["upload_token"]],
+            })
+            self.assertTrue(pub["keep_ref_video_audio"])
+            self.assertNotIn("keep_ref_video_audio", body)
+
+            # Explicit False overrides TARA default.
+            _, _, _, body_off, pub_off = svc._prepare({
+                "model_id": "minimax_h3_ref2va_tara",
+                "task_mode": "motion_transfer",
+                "prompt": "Transfer motion from <Video 1> to <Picture 1>",
+                "image_upload_tokens": [img_up["upload_token"]],
+                "video_upload_tokens": [vid_up["upload_token"]],
+                "parameters": {"keep_ref_video_audio": False},
+            })
+            self.assertFalse(pub_off["keep_ref_video_audio"])
+            self.assertNotIn("keep_ref_video_audio", body_off)
+
+            # 10Eros-Max & TriPRISM default False, honor True with <Video 1>, and coerce False without <Video 1>.
+            for model_id in ("minimax_h3_10eros_max", "minimax_h3_triprism"):
+                _, _, _, m_body_def, m_pub_def = svc._prepare({
+                    "model_id": model_id,
+                    "task_mode": "multiref",
+                    "prompt": "Follow <Video 1>",
+                    "video_upload_tokens": [vid_up["upload_token"]],
+                })
+                self.assertFalse(m_pub_def["keep_ref_video_audio"])
+                self.assertNotIn("keep_ref_video_audio", m_body_def)
+
+                _, _, _, m_body_on, m_pub_on = svc._prepare({
+                    "model_id": model_id,
+                    "task_mode": "multiref",
+                    "prompt": "Follow <Video 1>",
+                    "video_upload_tokens": [vid_up["upload_token"]],
+                    "parameters": {"keep_ref_video_audio": True},
+                })
+                self.assertTrue(m_pub_on["keep_ref_video_audio"])
+                self.assertNotIn("keep_ref_video_audio", m_body_on)
+
+                _, _, _, m_body_no_vid, m_pub_no_vid = svc._prepare({
+                    "model_id": model_id,
+                    "task_mode": "multiref",
+                    "prompt": "Animate <Picture 1>",
+                    "image_upload_tokens": [img_up["upload_token"]],
+                    "parameters": {"keep_ref_video_audio": True},
+                })
+                self.assertFalse(m_pub_no_vid["keep_ref_video_audio"])
+                self.assertNotIn("keep_ref_video_audio", m_body_no_vid)
+
+    def test_keep_ref_video_audio_end_to_end_mux_and_fallback(self):
+        import re
+        import subprocess
+        from backend.video_edit.media import locate
+
+        ffmpeg = locate("ffmpeg", "FFMPEG_PATH")
+        ffprobe = locate("ffprobe", "FFPROBE_PATH")
+        if not ffmpeg or not ffprobe:
+            self.skipTest("ffmpeg/ffprobe unavailable")
+
+        def make_mp4(dest: Path, duration: float, *, with_audio: bool, silent_audio: bool = False) -> bytes:
+            if with_audio:
+                audio_src = (
+                    f"anullsrc=channel_layout=stereo:sample_rate=48000:d={duration}"
+                    if silent_audio
+                    else f"sine=frequency=440:sample_rate=48000:duration={duration}"
+                )
+                cmd = [
+                    ffmpeg, "-hide_banner", "-v", "error", "-y",
+                    "-f", "lavfi", "-i", f"color=c=black:s=160x96:r=24:d={duration}",
+                    "-f", "lavfi", "-i", audio_src,
+                    "-c:v", "mpeg4", "-c:a", "aac", "-b:a", "128k",
+                    "-shortest", str(dest),
+                ]
+            else:
+                cmd = [
+                    ffmpeg, "-hide_banner", "-v", "error", "-y",
+                    "-f", "lavfi", "-i", f"color=c=black:s=160x96:r=24:d={duration}",
+                    "-c:v", "mpeg4", str(dest),
+                ]
+            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=30)
+            return dest.read_bytes()
+
+        def probe_info(video_path: Path) -> tuple[list[dict], float]:
+            out = subprocess.run(
+                [
+                    ffprobe, "-v", "error",
+                    "-show_entries", "stream=codec_type,codec_name",
+                    "-show_entries", "format=duration",
+                    "-of", "json", str(video_path),
+                ],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+            data = json.loads(out.stdout)
+            return data.get("streams") or [], float((data.get("format") or {}).get("duration") or 0.0)
+
+        def probe_mean_volume(video_path: Path) -> float:
+            proc = subprocess.run(
+                [ffmpeg, "-hide_banner", "-nostdin", "-i", str(video_path), "-af", "volumedetect", "-f", "null", "-"],
+                capture_output=True, text=True, timeout=30,
+            )
+            m = re.search(r"mean_volume:\s*(-?[\d.]+)\s*dB", proc.stderr or "")
+            self.assertIsNotNone(m, f"volumedetect missing in stderr: {proc.stderr}")
+            return float(m.group(1))
+
+        def run_case(
+            tmp_root: Path,
+            ref_bytes: bytes,
+            cloud_bytes: bytes,
+            *,
+            keep_ref_video_audio: bool,
+        ) -> tuple[dict, Path, list[Path]]:
+            archive_dir = tmp_root / "archive"
+            ref_audio_dir = tmp_root / "ref-audio"
+            tasks: dict[str, dict] = {}
+            sent_paths: list[Path] = []
+
+            def create_task(task_id, prompt, params, status="queued", task_type="easycolab-h3-video"):
+                tasks[task_id] = {
+                    "task_id": task_id,
+                    "prompt": prompt,
+                    "params": dict(params),
+                    "status": status,
+                    "type": task_type,
+                }
+
+            def get_task(task_id):
+                row = tasks.get(task_id)
+                return dict(row) if row else None
+
+            def update_task(task_id, status, result_file=None, result_files=None, error=None, stage=None, progress=None, progress_text=None):
+                row = tasks[task_id]
+                row["status"] = status
+                if result_file is not None:
+                    row["result_file"] = result_file
+                if result_files is not None:
+                    row["result_files"] = json.loads(result_files) if isinstance(result_files, str) else result_files
+                if error is not None:
+                    row["error"] = error
+                if stage is not None:
+                    row["stage"] = stage
+                if progress is not None:
+                    row["progress"] = progress
+                if progress_text is not None:
+                    row["progress_text"] = progress_text
+
+            def update_task_status(task_id, status, progress_text="", stage="", progress=0):
+                row = tasks[task_id]
+                row["status"] = status
+                row["progress_text"] = progress_text
+                row["stage"] = stage
+                row["progress"] = progress
+
+            def update_task_fields(task_id, **fields):
+                row = tasks[task_id]
+                if "params" in fields and isinstance(fields["params"], str):
+                    fields["params"] = json.loads(fields["params"])
+                row.update(fields)
+
+            class _MuxFakeClient(FakeClient):
+                def __init__(self, cloud_video_bytes: bytes):
+                    super().__init__(loaded=True)
+                    self.cloud_video_bytes = cloud_video_bytes
+                    self.job_states = [{
+                        "job_id": "remote-mux-1",
+                        "status": "completed",
+                        "progress": 1.0,
+                        "seed": 777,
+                        "elapsed": 5.0,
+                        "filename": "out.mp4",
+                        "video_url": "/minimax_api/video/out.mp4",
+                        "completed_videos": [
+                            {"filename": "out.mp4", "video_url": "/minimax_api/video/out.mp4", "seed": 777}
+                        ],
+                    }]
+
+                def download_media(self, media_ref, max_bytes):
+                    return self.cloud_video_bytes, "video/mp4", f"https://demo.gradio.live{media_ref}"
+
+            svc = EasyColabH3Service(
+                get_config=lambda: {
+                    "effective_base_url": "https://demo.gradio.live",
+                    "effective_password": "pw",
+                    "auto_load_model": True,
+                    "task_timeout_seconds": 60,
+                },
+                create_task=create_task,
+                get_task=get_task,
+                get_all_tasks=lambda limit=5000: list(tasks.values()),
+                update_task=update_task,
+                update_task_status=update_task_status,
+                update_task_fields=update_task_fields,
+                daily_output_dir=lambda: archive_dir,
+                send_document=lambda p, caption="": sent_paths.append(Path(p)),
+                ref_audio_dir=ref_audio_dir,
+                ffmpeg_bin=ffmpeg,
+            )
+            svc._client = lambda cfg=None: _MuxFakeClient(cloud_bytes)
+
+            img_tok = svc.upload(b"\x89PNG\r\n\x1a\nchar", "hero.png", "image/png")["upload_token"]
+            vid_tok = svc.upload(ref_bytes, "dance.mp4", "video/mp4")["upload_token"]
+            res = svc.submit({
+                "kind": "video",
+                "model_id": "minimax_h3_ref2va_tara",
+                "task_mode": "motion_transfer",
+                "prompt": "Move <Picture 1> like <Video 1>",
+                "image_upload_tokens": [img_tok],
+                "video_upload_tokens": [vid_tok],
+                "parameters": {"keep_ref_video_audio": keep_ref_video_audio},
+                "telegram_enabled": True,
+            })
+            tid = res["task_id"]
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                with svc._lock:
+                    active = tid in svc._active_tasks
+                if tasks[tid]["status"] == "succeeded" and not active:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(tasks[tid]["status"], "succeeded", f"unexpected task state: {tasks[tid]}")
+            self.assertFalse((ref_audio_dir / f"{tid}.m4a").exists(), "staged ref audio should be cleaned up")
+            self.assertNotIn(str(ref_audio_dir), json.dumps(tasks[tid]["params"], ensure_ascii=False))
+            return tasks[tid], archive_dir / tasks[tid]["result_file"], sent_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ref_long = make_mp4(root / "ref_long.mp4", 3.0, with_audio=True, silent_audio=False)
+            ref_short = make_mp4(root / "ref_short.mp4", 1.0, with_audio=True, silent_audio=False)
+            ref_mute = make_mp4(root / "ref_mute.mp4", 2.0, with_audio=False)
+            cloud_1_5 = make_mp4(root / "cloud_1_5.mp4", 1.5, with_audio=True, silent_audio=True)
+            cloud_2_5 = make_mp4(root / "cloud_2_5.mp4", 2.5, with_audio=True, silent_audio=True)
+
+            # Scenario A: ref audio longer (3.0s) than generated video (1.5s) -> trims to ~1.5s with real sound.
+            task_a, out_a, sent_a = run_case(root / "case_a", ref_long, cloud_1_5, keep_ref_video_audio=True)
+            streams_a, dur_a = probe_info(out_a)
+            self.assertTrue(any(s.get("codec_type") == "audio" for s in streams_a))
+            self.assertGreaterEqual(dur_a, 1.3)
+            self.assertLessEqual(dur_a, 1.8)
+            self.assertGreater(probe_mean_volume(out_a), -30.0)
+            self.assertTrue(task_a["params"]["ref_video_audio_preserved"])
+            self.assertEqual(task_a["params"]["ref_video_audio_status"], "preserved")
+            self.assertIn("已保留参考视频原声", task_a["progress_text"])
+            self.assertEqual(sent_a, [out_a])
+
+            # Scenario B: ref audio shorter (1.0s) than generated video (2.5s) -> pads audio without truncating video.
+            task_b, out_b, _ = run_case(root / "case_b", ref_short, cloud_2_5, keep_ref_video_audio=True)
+            streams_b, dur_b = probe_info(out_b)
+            self.assertTrue(any(s.get("codec_type") == "audio" for s in streams_b))
+            self.assertGreaterEqual(dur_b, 2.3)
+            self.assertLessEqual(dur_b, 2.8)
+            self.assertGreater(probe_mean_volume(out_b), -40.0)
+            self.assertTrue(task_b["params"]["ref_video_audio_preserved"])
+
+            # Scenario C: ref video has no audio track -> graceful fallback preserving cloud output.
+            task_c, out_c, _ = run_case(root / "case_c", ref_mute, cloud_1_5, keep_ref_video_audio=True)
+            self.assertEqual(task_c["params"]["ref_video_audio_status"], "source_has_no_audio")
+            self.assertFalse(task_c["params"].get("ref_video_audio_preserved", False))
+            self.assertIn("参考视频无音轨", task_c["progress_text"])
+            self.assertEqual(out_c.read_bytes(), cloud_1_5)
+
+            # Scenario D: toggle off -> never stages audio or alters cloud video.
+            task_d, out_d, _ = run_case(root / "case_d", ref_long, cloud_1_5, keep_ref_video_audio=False)
+            self.assertFalse(task_d["params"]["parameters"]["keep_ref_video_audio"])
+            self.assertFalse((root / "case_d" / "ref-audio").exists())
+            self.assertEqual(out_d.read_bytes(), cloud_1_5)
+
 
 if __name__ == "__main__":
     unittest.main()

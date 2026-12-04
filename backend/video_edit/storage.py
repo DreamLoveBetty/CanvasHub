@@ -92,6 +92,12 @@ class ComposeStore:
             db.execute('UPDATE jobs SET data=? WHERE id=?', (json.dumps(job, ensure_ascii=False), ident))
         return job
 
+    def recent(self, limit: int = 50) -> list[dict]:
+        safe_limit = max(1, min(500, int(limit or 50)))
+        with self.db() as db:
+            rows = db.execute('SELECT data FROM jobs ORDER BY created DESC LIMIT ?', (safe_limit,)).fetchall()
+        return [json.loads(row[0]) for row in rows]
+
     def active(self) -> list[dict]:
         with self.db() as db:
             rows = db.execute('SELECT data FROM jobs ORDER BY created').fetchall()

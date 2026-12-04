@@ -37,6 +37,7 @@ def run_server(
     recover_colab_runtime=lambda: None,
     shutdown_colab_runtime=lambda: None,
     run_extension_startup_hooks=lambda: 0,
+    mark_server_booted=lambda: None,
 ):
     """启动服务器"""
     _validate_public_mode_password(server_config=SERVER_CONFIG)
@@ -73,6 +74,7 @@ def run_server(
     if interrupted_agent_runs:
         print(f"⚠️ 已暂停 {interrupted_agent_runs} 个服务重启前未完成的 Agent 运行")
     _ensure_db_file_permissions()
+    mark_server_booted()
     SOURCE_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
     print(f"✅ 远程源素材库初始化完成：{SOURCE_IMAGE_DIR}")
     
