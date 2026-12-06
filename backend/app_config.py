@@ -508,12 +508,16 @@ def get_colab_runtime_config() -> dict[str, Any]:
     persistent_wake = _as_bool(section.get("persistent_wake"), True)
     race_accounts = _as_bool(section.get("race_accounts"), False)
     server_bundle_dir = _as_str(os.environ.get("COLAB_SERVER_BUNDLE_DIR") or section.get("server_bundle_dir"))
+    h3_image_lora_gdrive_id = _as_str(
+        os.environ.get("COLAB_H3_IMAGE_LORA_GDRIVE_ID") or section.get("h3_image_lora_gdrive_id")
+    )
     return {
         "default_gpu": default_gpu,
         "idle_timeout_minutes": idle_timeout_minutes,
         "persistent_wake": persistent_wake,
         "race_accounts": race_accounts,
         "server_bundle_dir": server_bundle_dir,
+        "h3_image_lora_gdrive_id": h3_image_lora_gdrive_id,
     }
 
 

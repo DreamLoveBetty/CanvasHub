@@ -811,7 +811,9 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
   min-width: 0;
   min-height: 0;
   padding: 11px 14px 12px;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
 }
 
 :where(body.desk-app[data-theme]) #deskStatusTip[data-multi="false"][data-extended="false"] .desk-status-tip__detail {
@@ -863,6 +865,62 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
   -webkit-line-clamp: unset;
 }
 
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-section {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-width: 0;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-section[hidden] {
+  display: none;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-toggle-label {
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-toggle-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-chevron {
+  flex: 0 0 auto;
+  transition: transform 160ms ease;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta-section[data-collapsed="false"] .desk-status-tip__meta-chevron {
+  transform: rotate(180deg);
+}
+
 :where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -870,12 +928,16 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
   row-gap: 0;
   flex: 0 0 auto;
   margin: 0;
+  padding: 0 9px 4px;
+  border-top-width: 1px;
+  border-top-style: solid;
 }
 
 :where(body.desk-app[data-theme]) #deskStatusTip[data-multi="false"][data-extended="false"] .desk-status-tip__meta {
   grid-template-columns: minmax(0, 1fr);
 }
 
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta[hidden],
 :where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta:empty {
   display: none;
 }
@@ -890,6 +952,10 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
   border-width: 0 0 1px;
   border-style: solid;
   border-radius: 0;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta div:last-child {
+  border-bottom-width: 0;
 }
 
 :where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__meta dt {
@@ -923,7 +989,11 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
   flex-direction: column;
   gap: 6px;
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 132px;
+}
+
+:where(body.desk-app[data-theme]) #deskStatusTip[data-multi="false"][data-extended="false"] .desk-status-tip__raw-section {
+  min-height: 112px;
 }
 
 :where(body.desk-app[data-theme]) #deskStatusTip .desk-status-tip__raw-head {
@@ -980,6 +1050,7 @@ body.desk-app[data-theme="dark"] .desk-settings-canvas-interaction__segment butt
 
 :where(body.desk-app[data-theme]) #deskStatusTip[data-empty-view="true"] :is(
   .desk-status-tip__summary,
+  .desk-status-tip__meta-section,
   .desk-status-tip__meta,
   .desk-status-tip__raw-section
 ) {

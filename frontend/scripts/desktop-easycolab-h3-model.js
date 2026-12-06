@@ -14,6 +14,7 @@
     minimax_h3_10eros_max: 'video',
     minimax_h3_ref2va_tara: 'video',
     minimax_h3_sulphur3: 'video',
+    minimax_h3_sulphur3_pih3: 'video',
     minimax_h3_triprism: 'video',
     minimax_h3: 'video'
   });

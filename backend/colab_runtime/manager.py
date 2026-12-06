@@ -738,6 +738,7 @@ class ColabRuntimeManager:
                     assets["runtime_auth_py"],
                     management_password=management_password,
                     idle_timeout_minutes=eff_idle if eff_idle > 0 else None,
+                    h3_image_lora_gdrive_id=str(cfg.get("h3_image_lora_gdrive_id") or "").strip(),
                     proxies=proxies,
                     cancel_event=cancel_event,
                     on_log=self._append_log,
@@ -895,6 +896,7 @@ class ColabRuntimeManager:
             stored_password=stored_password,
             new_password=generate_management_password(),
             idle_timeout_minutes=eff_idle if eff_idle > 0 else None,
+            h3_image_lora_gdrive_id=str(cfg.get("h3_image_lora_gdrive_id") or "").strip(),
             proxies=proxies,
             on_log=self._append_log,
         )

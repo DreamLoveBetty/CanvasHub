@@ -576,6 +576,15 @@ test('新建 Colab 节点优先自动跟随云端已加载显存模型，未加�
   assert.match(workflowSrc, /easycolabH3Definition\?\.migrateNode\?\.\(clean\);[\s\S]*?normalizeNodeMenuType\(/);
   assert.match(workflowSrc, /delete clean\._autoFollowLoaded;/);
 
+  // Sulphur-3 + pi-H3 1.5 model contract & UI rendering.
+  assert.equal(model.MODEL_KINDS.minimax_h3_sulphur3_pih3, 'video');
+  assert.ok(model.policy({ type: 'image' }, { type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3_pih3' }));
+  assert.match(model.policy({ type: 'video' }, { type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3_pih3' })?.reject || '', /不支持参考视频/);
+  assert.ok(model.policy({ type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3_pih3' }, { type: 'video' }));
+  const s3Pih3Html = controller.nodeHtml({ id: 'ec-s3pih3', type: 'easycolab_h3', modelId: 'minimax_h3_sulphur3_pih3', parameters: {} });
+  assert.match(s3Pih3Html, /Sulphur-3 · pi-H3/);
+  assert.doesNotMatch(s3Pih3Html, /corrector_enabled/);
+
   // TriPRISM model contract + audio drag-create switching t2va -> multiref.
   assert.equal(model.MODEL_KINDS.minimax_h3_triprism, 'video');
   assert.ok(model.policy({ type: 'audio' }, { type: 'easycolab_h3', modelId: 'minimax_h3_triprism' }));
@@ -1083,4 +1092,107 @@ test('支持参考视频的模型渲染「保留参考视频原声」开关，TA
   await flush();
   assert.equal(submitted.length, 2);
   assert.equal(submitted[1].parameters.keep_ref_video_audio, false);
+});
+
+test('H3-Image 节点默认勾选 KOOK 尘星 LoRA 并提交强度参数', async () => {
+  const submitted = [];
+  const makeNode = (id, modelId, parameters = {}) => ({
+    id,
+    type: 'easycolab_h3',
+    modelId,
+    status: 'idle',
+    parameters,
+    telegramEnabled: false
+  });
+  const nodes = {
+    ecImg: makeNode('ecImg', 'minimax_h3_image', { lora_strength: 0.9 }),
+    txt: { id: 'txt', type: 'text', content: 'studio portrait' }
+  };
+  const edges = [{ id: 'e_txt', from: 'txt', to: 'ecImg' }];
+  const makeEl = () => ({
+    textContent: '', innerHTML: '', value: '', hidden: false, disabled: false, checked: false,
+    scrollHeight: 680, offsetHeight: 680, style: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute() {}, querySelector: () => makeEl(), querySelectorAll: () => [], addEventListener() {}
+  });
+  const elMap = new Map();
+  const getEl = id => {
+    if (!elMap.has(id)) {
+      const m = {
+        '[data-easycolab-h3-slots]': makeEl(), '[data-easycolab-h3-model]': makeEl(),
+        '[data-easycolab-h3-fields]': makeEl(), '[data-easycolab-h3-status]': makeEl(),
+        '[data-easycolab-h3-icon]': makeEl(), '[data-easycolab-h3-title]': makeEl(),
+        '[data-easycolab-h3-subtitle]': makeEl(), '[data-easycolab-h3-runtime]': makeEl(),
+        '[data-easycolab-h3-source-hint]': makeEl(), '[data-easycolab-h3-wake]': makeEl(),
+        '[data-easycolab-h3-stop]': makeEl(), '[data-easycolab-h3-download]': makeEl(),
+        '[data-easycolab-h3-load]': makeEl(), '[data-easycolab-h3-run]': makeEl(),
+        '[data-easycolab-h3-resend]': makeEl(), '[data-easycolab-h3-telegram]': makeEl(),
+        '[data-easycolab-h3-autosleep]': makeEl(), '[data-easycolab-h3-progress]': makeEl(),
+        '[data-easycolab-h3-bar]': makeEl(), '[data-easycolab-h3-percent]': makeEl(),
+        '[data-easycolab-h3-stage]': makeEl()
+      };
+      elMap.set(id, {
+        ...makeEl(),
+        scrollHeight: 680, offsetHeight: 680,
+        querySelector: sel => m[sel] || makeEl()
+      });
+    }
+    return elMap.get(id);
+  };
+  const sandbox = {
+    AbortController: class AbortController {
+      constructor() { this.signal = {}; }
+      abort() {}
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    window: { addEventListener() {}, removeEventListener() {} }
+  };
+  vm.runInNewContext(read('desktop-canvas-easycolab-h3.js'), sandbox);
+  const ctrl = sandbox.window.DesktopCanvasEasyColabH3.create({
+    model,
+    api: {
+      catalog: async () => ({ ok: true, configured: true, connected: false, loaded_model_ids: [], models: { image: [], video: [] } }),
+      submit: async body => {
+        submitted.push(body);
+        return { task_id: `easycolab_h3_${'c'.repeat(31)}${submitted.length}`, status: 'queued' };
+      },
+      job: async id => ({ task_id: id, status: 'succeeded', progress: 100, result_files: ['out.png'], image_paths: ['/image/out.png'] })
+    },
+    getCanvas: () => ({ nodes, edges }),
+    getNodeState: id => nodes[id] || null,
+    getNodeElement: id => (nodes[id] ? getEl(id) : null),
+    getImageReferences: () => [],
+    getTextNodes: id => edges.filter(e => e.to === id && nodes[e.from]?.type === 'text').map(e => nodes[e.from]),
+    getNegativeTextNodes: () => [],
+    materializeText: node => node.content || '',
+    audioAssets: { get: async () => null },
+    setImageFromResult() {},
+    applyNodeLayout() {},
+    updateLinkPath() {},
+    saveState() {},
+    reportStatus() {}
+  });
+
+  const htmlDefault = ctrl.nodeHtml(makeNode('ec-def', 'minimax_h3_image', {}));
+  assert.match(htmlDefault, /data-easycolab-h3-field="lora_enabled"\s+checked/);
+  assert.match(htmlDefault, /data-easycolab-h3-field="lora_strength"[^>]*value="0\.8"/);
+
+  const htmlDisabled = ctrl.nodeHtml(makeNode('ec-off', 'minimax_h3_image', { lora_enabled: false }));
+  assert.doesNotMatch(htmlDisabled, /data-easycolab-h3-field="lora_enabled"\s+checked/);
+  assert.doesNotMatch(htmlDisabled, /data-easycolab-h3-field="lora_strength"/);
+
+  const flush = async () => { for (let i = 0; i < 10; i += 1) await Promise.resolve(); };
+  ctrl.reconcile();
+  await ctrl.run('ecImg');
+  await flush();
+  assert.equal(submitted.length, 1);
+  assert.equal(submitted[0].parameters.lora_enabled, true);
+  assert.equal(submitted[0].parameters.lora_strength, 0.9);
+
+  nodes.ecImg.parameters.lora_enabled = false;
+  await ctrl.run('ecImg');
+  await flush();
+  assert.equal(submitted.length, 2);
+  assert.equal(submitted[1].parameters.lora_enabled, false);
 });

@@ -13,6 +13,7 @@
   let bottomStatusMessage = DEFAULT_STATUS_MESSAGE;
   let bottomStatusTone = 'info';
   let statusTipOpen = false;
+  let statusTipMetaExpanded = false;
   // Task details belong to task reports/resetOutput, never to transient notices.
   let statusTipTask = null;
   let statusTipRawText = '';
@@ -122,6 +123,9 @@
       'deskStatusTipTasksFoot',
       'deskStatusTipDetailEmpty',
       'deskStatusTipDisplay',
+      'deskStatusTipMetaSection',
+      'deskStatusTipMetaToggle',
+      'deskStatusTipMetaSummary',
       'deskStatusTipMeta',
       'deskStatusTipRaw',
       'deskStatusTipLocateBtn',
@@ -701,6 +705,41 @@
     return rows.filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '');
   }
 
+  function formatStatusTipMetaSummary(rows = [], expanded = false) {
+    if (expanded) return localizeStatusTipText('收起');
+    const findVal = label => {
+      const entry = rows.find(([k]) => k === label);
+      return entry ? String(entry[1] ?? '').trim() : '';
+    };
+    const statusVal = findVal('状态');
+    const secondaryVal = findVal('线路') || findVal('分类') || findVal('阶段');
+    const countVal = localizeStatusTipText(`${rows.length} 项`);
+    const parts = [];
+    [statusVal, secondaryVal, countVal].forEach(val => {
+      if (val && !parts.includes(val)) parts.push(val);
+    });
+    return parts.join(' · ');
+  }
+
+  function syncStatusTipMetaToggle(rows = []) {
+    if (!Array.isArray(rows) || !rows.length) {
+      if (els.deskStatusTipMetaSection) els.deskStatusTipMetaSection.hidden = true;
+      if (els.deskStatusTipMeta) els.deskStatusTipMeta.hidden = true;
+      return;
+    }
+    if (els.deskStatusTipMetaSection) {
+      els.deskStatusTipMetaSection.hidden = false;
+      els.deskStatusTipMetaSection.dataset.collapsed = String(!statusTipMetaExpanded);
+    }
+    els.deskStatusTipMetaToggle?.setAttribute?.('aria-expanded', String(statusTipMetaExpanded));
+    if (els.deskStatusTipMetaSummary) {
+      els.deskStatusTipMetaSummary.textContent = formatStatusTipMetaSummary(rows, statusTipMetaExpanded);
+    }
+    if (els.deskStatusTipMeta) {
+      els.deskStatusTipMeta.hidden = !statusTipMetaExpanded;
+    }
+  }
+
   function getStatusTipTask() {
     return statusTipTask || buildStatusTipTask({ status: 'idle', progress_text: DEFAULT_STATUS_MESSAGE });
   }
@@ -1028,6 +1067,12 @@
     if (isEmptyFilterView) {
       renderStatusTipEmptyDetail(activeFilter, storeCounts || {});
       statusTipRawText = '';
+      if (els.deskStatusTipMetaSection) {
+        els.deskStatusTipMetaSection.hidden = true;
+      }
+      if (els.deskStatusTipMeta) {
+        els.deskStatusTipMeta.hidden = true;
+      }
       if (els.deskStatusTipLocateBtn) {
         els.deskStatusTipLocateBtn.hidden = true;
         els.deskStatusTipLocateBtn.dataset.nodeId = '';
@@ -1094,8 +1139,9 @@
       );
       els.deskStatusTipReauthBtn.hidden = !needsWebReauth;
     }
+    const metaRows = statusTipMetaRows(task);
     if (els.deskStatusTipMeta) {
-      els.deskStatusTipMeta.innerHTML = statusTipMetaRows(task)
+      els.deskStatusTipMeta.innerHTML = metaRows
         .map(([label, value]) => {
           const text = String(value);
           const monoClass = MONO_META_LABELS.has(label) ? ' class="is-mono"' : '';
@@ -1103,6 +1149,7 @@
         })
         .join('');
     }
+    syncStatusTipMetaToggle(metaRows);
     resetStatusTipCopyButton();
     panel.dataset.tone = task?.status_tone || (DesktopState.isFailure(status) ? 'error' : (DesktopState.isSuccess(status) ? 'success' : (DesktopState.isInFlight(status) ? 'busy' : 'info')));
     scheduleStatusTipPosition();
@@ -2622,6 +2669,12 @@
       event.stopPropagation();
       closeStatusTip();
       void window.DesktopSettings?.openTab?.('chatgpt-pool', 'web');
+    });
+    els.deskStatusTipMetaToggle?.addEventListener('click', event => {
+      event.stopPropagation();
+      statusTipMetaExpanded = !statusTipMetaExpanded;
+      syncStatusTipMetaToggle(statusTipMetaRows(getStatusTipTask()));
+      scheduleStatusTipPosition();
     });
     els.deskStatusTipCopy?.addEventListener('click', async event => {
       event.stopPropagation();

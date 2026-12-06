@@ -1167,3 +1167,126 @@ test('Colab settings card keeps concise single-line labels, brief hint, and expl
   }
   assert.doesNotMatch(colabBlock[0], /render(?:Input|Checkbox)\('(?:闲置自动释放|算力紧张时自动循环抢卡|多账号并发竞速抢卡|自定义云端服务端目录)/);
 });
+
+test('Colab settings model list includes upscale_models and shows hot-sync hint when unregistered', async () => {
+  const { sandbox } = createTimerSandbox();
+  vm.runInNewContext(readScript('desktop-colab-settings.js'), sandbox);
+
+  const downloadCalls = [];
+  let statusPayload = {
+    ok: true,
+    sdk: { available: true },
+    state: 'connected',
+    active_email: 'user@example.com',
+    accounts: [{ email: 'user@example.com', is_active: true, paid_balance: 50, burn_rate_hourly: 1, active_assignments: 1, accelerators: ['G4'], status_ok: true }],
+    total_active_vms: 1,
+    runtime: { active: true, gpu: 'G4' },
+    wake: { waking: false, phase: 'ready', message: '就绪', logs: [] },
+  };
+  let catalogPayload = {
+    ok: true,
+    configured: true,
+    connected: true,
+    loaded_model_ids: [],
+    colab: { logs: [] },
+    models: {
+      video: [{ id: 'minimax_h3_10eros_max', kind: 'video', short_label: '10Eros-Max', repo_id: 'TenStrip/10Eros-Max', summary: '视频生成' }],
+      image: [],
+    },
+    upscale_models: {
+      image: [
+        {
+          id: 'kandinsky_image_sr',
+          kind: 'image',
+          role: 'upscale',
+          short_label: 'Kandinsky ImageSR 2.0',
+          repo_id: 'PedroMarinhoDev/Kandinsky-SR-ComfyUI',
+          summary: '1 步扩散图像超分',
+        },
+      ],
+      video: [
+        {
+          id: 'kandinsky_video_sr',
+          kind: 'video',
+          role: 'upscale',
+          short_label: 'Kandinsky VSR 2.0',
+          repo_id: 'PedroMarinhoDev/Kandinsky-SR-ComfyUI',
+          summary: '2 步视频超分',
+        },
+        {
+          id: 'recavsr_upscaler',
+          kind: 'video',
+          role: 'upscale',
+          short_label: 'ReCaVSR 4K',
+          repo_id: 'kopper/ReCaVSR',
+          summary: 'Wan2.2-5B 超分',
+        },
+      ],
+    },
+    model_states: {
+      minimax_h3_10eros_max: { downloaded_count: 4, total_count: 4, all_downloaded: true, model_loaded: false, cloud_registered: true },
+      kandinsky_image_sr: { downloaded_count: 0, total_count: 3, all_downloaded: false, model_loaded: false, cloud_registered: true },
+      kandinsky_video_sr: { downloaded_count: 0, total_count: 0, all_downloaded: false, model_loaded: false, cloud_registered: false },
+      recavsr_upscaler: { downloaded_count: 4, total_count: 4, all_downloaded: true, model_loaded: false, cloud_registered: true },
+    },
+    gpu: { vram_free_gb: 80.0, vram_total_gb: 96.0, is_downloading: false, is_loading_vram: false, task_progress: 0, task_message: '就绪' },
+  };
+
+  let html = '';
+  const controller = sandbox.window.DesktopColabSettings.create({
+    api: { async status() { return statusPayload; } },
+    h3Api: {
+      async catalog() { return catalogPayload; },
+      async downloadModel(id) {
+        downloadCalls.push(id);
+        catalogPayload = {
+          ...catalogPayload,
+          gpu: { ...catalogPayload.gpu, is_downloading: true, active_model_id: id, task_progress: 0.25, task_message: '正在下载 Kandinsky ImageSR 2.0' },
+        };
+        return { ok: true, model_id: id, is_downloading: true };
+      },
+    },
+    renderCard: (t, s) => `<section>${t}${s.join('')}</section>`,
+    escapeHtml: s => String(s ?? ''),
+    onRender: () => {
+      html = controller.render('', '', { managed_connected: true });
+    },
+  });
+
+  await controller.refresh(false);
+  assert.match(html, /data-colab-model-row="kandinsky_image_sr"/);
+  assert.match(html, /data-colab-model-row="kandinsky_video_sr"/);
+  assert.match(html, /data-colab-model-row="recavsr_upscaler"/);
+  assert.match(html, /<span class="desk-colab-model-row__kind">图像超分<\/span>/);
+  assert.match(html, /<span class="desk-colab-model-row__kind">视频超分<\/span>/);
+  assert.match(html, /待注册下载/);
+  assert.match(html, /请先点击上方「无损探测恢复」热更新云端扩展/);
+  assert.match(html, /data-colab-action="model-download" data-colab-model-id="kandinsky_image_sr"/);
+  assert.match(html, /data-colab-action="model-load" data-colab-model-id="recavsr_upscaler"/);
+
+  assert.equal(controller.handleClick({
+    preventDefault() {},
+    target: {
+      closest: sel => sel === '[data-colab-action]'
+        ? { dataset: { colabAction: 'model-download', colabModelId: 'kandinsky_image_sr' }, disabled: false, closest: () => null }
+        : null,
+    },
+  }), true);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(downloadCalls, ['kandinsky_image_sr']);
+  assert.match(html, /25% · 正在下载 Kandinsky ImageSR 2\.0/);
+  assert.match(html, /data-colab-action="model-download" data-colab-model-id="kandinsky_image_sr" disabled>下载中…/);
+
+  // Complete download polling cycle -> modelLabelById resolves Kandinsky ImageSR 2.0 in completion notice.
+  catalogPayload = {
+    ...catalogPayload,
+    model_states: {
+      ...catalogPayload.model_states,
+      kandinsky_image_sr: { downloaded_count: 3, total_count: 3, all_downloaded: true, model_loaded: false, cloud_registered: true },
+    },
+    gpu: { ...catalogPayload.gpu, is_downloading: false, active_model_id: 'kandinsky_image_sr', task_progress: 0, task_message: '就绪' },
+  };
+  await controller.refresh(false);
+  assert.match(html, /Kandinsky ImageSR 2\.0 权重已下载完成（3\/3），可点击「加载显存」/);
+  controller.stopPolling();
+});

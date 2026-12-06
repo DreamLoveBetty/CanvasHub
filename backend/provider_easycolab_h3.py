@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import ipaddress
 import json
+import time
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
@@ -60,7 +61,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "label": "10Eros-Max (H3 无限制 · 8 步)",
         "short_label": "10Eros-Max",
         "repo_id": "TenStrip/10Eros-Max",
-        "summary": "8 步极速无限制音视频，支持 1~9 张参考图 (<Picture 1..9>)、参考视频 (<Video 1>) 与声纹克隆 (<Audio 1>)",
+        "summary": "8 步极速无限制音视频 + Spark-H3 自动稀疏加速，支持 1~9 张参考图 (<Picture 1..9>)、参考视频 (<Video 1>) 与声纹克隆 (<Audio 1>)",
         "default_mode": "multiref",
         "modes": [
             {
@@ -102,7 +103,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "label": "Ref2VA · TARA (动作迁移 · 8 步)",
         "short_label": "Ref2VA · TARA",
         "repo_id": "Alissonerdx/Minimax-H3-ComfyUI",
-        "summary": "Ref2VA 主干 + TARA 时序对齐 (BFSNodes) + Motion LoRA · 连接参考动作视频 (<Video 1>) 与目标角色图 (<Picture 1>) 实现换人不丢动作",
+        "summary": "Ref2VA 主干 + TARA 时序对齐 (BFSNodes) + Motion LoRA (多图模式自动启用 Spark-H3 稀疏加速) · 连接参考动作视频 (<Video 1>) 与目标角色图 (<Picture 1>) 实现换人不丢动作",
         "default_mode": "motion_transfer",
         "modes": [
             {
@@ -156,7 +157,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "label": "Sulphur-3 (H3 无限制 · 修正器)",
         "short_label": "Sulphur-3",
         "repo_id": "SulphurAI/Sulphur-3",
-        "summary": "20 步满血无限制主干 + s3_corrector 速度残差修正器，强化动作张力与画质",
+        "summary": "20 步满血无限制主干 + s3_corrector 速度残差修正器 + Spark-H3 自动稀疏加速，强化动作张力与画质",
         "default_mode": "t2va",
         "modes": [
             {"id": "t2va", "label": "文生有声视频", "max_images": 0, "max_audios": 0, "max_videos": 0, "requires_media": False},
@@ -187,13 +188,45 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "size_presets": list(VIDEO_SIZE_PRESETS),
         "frame_presets": list(H3_FRAME_PRESETS),
     },
+    "minimax_h3_sulphur3_pih3": {
+        "id": "minimax_h3_sulphur3_pih3",
+        "kind": "video",
+        "label": "Sulphur-3 · pi-H3 1.5 (无限制 · 4 步极速)",
+        "short_label": "Sulphur-3 · pi-H3",
+        "repo_id": "SulphurAI/Sulphur-3",
+        "summary": "Sulphur-3 满血 BF16 无限制主干 + pi-H3 1.5 纯蒸馏 4 步 LoRA (503MB) + 原生视频 VAE + Spark-H3 稀疏加速 · 极速高清出片，支持文生与首尾帧",
+        "default_mode": "t2va",
+        "modes": [
+            {"id": "t2va", "label": "文生有声视频", "max_images": 0, "max_audios": 0, "max_videos": 0, "requires_media": False},
+            {"id": "fl2va", "label": "首尾帧生视频", "max_images": 2, "max_audios": 0, "max_videos": 0, "requires_media": True},
+        ],
+        "defaults": {
+            "width": 1344,
+            "height": 768,
+            "num_frames": 124,
+            "num_inference_steps": 4,
+            "fps": 24,
+            "seed": -1,
+            "batch_count": 1,
+        },
+        "steps_range": {"min": 4, "max": 4, "step": 1, "fixed": True},
+        "supports_audio_ref": False,
+        "supports_video_ref": False,
+        "supports_ref_image_size": False,
+        "supports_corrector": False,
+        "supports_tara": False,
+        "supports_negative": False,
+        "supports_soundscape": True,
+        "size_presets": list(VIDEO_SIZE_PRESETS),
+        "frame_presets": list(H3_FRAME_PRESETS),
+    },
     "minimax_h3_triprism": {
         "id": "minimax_h3_triprism",
         "kind": "video",
         "label": "TriPRISM (H3 三融合 · BF16 · 8 步)",
         "short_label": "TriPRISM",
         "repo_id": "OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism",
-        "summary": "Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 (37.5GB) + DMAD/PDMD/Realism · 8 步无限制音视频，支持多图参考 (<Picture 1..9>)、参考视频 (<Video 1>) 与声纹克隆 (<Audio 1>)",
+        "summary": "Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 (37.5GB) + DMAD/PDMD/Realism + Spark-H3 自动稀疏加速 · 8 步无限制音视频，支持多图参考 (<Picture 1..9>)、参考视频 (<Video 1>) 与声纹克隆 (<Audio 1>)",
         "default_mode": "t2va",
         "modes": [
             {"id": "t2va", "label": "文生音视频", "max_images": 0, "max_audios": 0, "max_videos": 0, "requires_media": False},
@@ -273,7 +306,7 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "label": "MiniMax-H3-Image (Pruned BF16 · 无限制 4K)",
         "short_label": "H3-Image 4K",
         "repo_id": "Comfy-Org/MiniMax-H3-Image",
-        "summary": "ComfyUI 原生节点 · Pruned BF16 主干 (37.5GB) + Heretic 无审核 NVFP4 编码器 (14.6GB 共享) + FP16 VAE (~53GB 全驻显存) · 6 步 4K 文生图与 1~9 张参考图修图",
+        "summary": "ComfyUI 原生节点 · Pruned BF16 主干 (37.5GB) + Heretic 无审核 NVFP4 编码器 (14.6GB 共享) + FP16 VAE + 默认 KOOK 尘星写实 LoRA (~53.5GB 全驻显存) · 6 步 4K 文生图与 1~9 张参考图修图",
         "default_mode": "t2i",
         "modes": [
             {"id": "t2i", "label": "6 步原生 4K 文生图", "max_images": 0, "max_audios": 0, "max_videos": 0, "requires_media": False},
@@ -285,6 +318,8 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
             "num_inference_steps": 6,
             "seed": -1,
             "batch_count": 1,
+            "lora_enabled": True,
+            "lora_strength": 0.8,
         },
         "steps_range": {"min": 6, "max": 6, "step": 1, "fixed": True},
         "supports_audio_ref": False,
@@ -292,10 +327,105 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
         "supports_ref_image_size": False,
         "supports_corrector": False,
         "supports_tara": False,
+        "supports_lora": True,
         "supports_negative": False,
         "supports_soundscape": False,
         "size_presets": list(IMAGE_SIZE_PRESETS),
         "frame_presets": [],
+    },
+    "kandinsky_image_sr": {
+        "id": "kandinsky_image_sr",
+        "kind": "image",
+        "role": "upscale",
+        "label": "Kandinsky ImageSR 2.0 (图像超分 · 2×/4×)",
+        "short_label": "Kandinsky ImageSR 2.0",
+        "repo_id": "PedroMarinhoDev/Kandinsky-SR-ComfyUI",
+        "summary": "1 步扩散图像超分 · 支持 2× / 4× 放大与 creativity (0~8) 细节控制，支持 BF16 与 INT8 ConvRot，可与生成模型共驻显存",
+        "default_mode": "i2i_edit",
+        "modes": [
+            {"id": "i2i_edit", "label": "图像超分", "max_images": 1, "max_audios": 0, "max_videos": 0, "requires_media": True},
+        ],
+        "defaults": {
+            "scale": "2x",
+            "precision": "bf16",
+            "creativity": 4,
+            "kernels": "fast",
+            "tile_batch_size": 1,
+            "seed": 42,
+            "batch_count": 1,
+        },
+        "scale_options": ["2x", "4x"],
+        "precision_options": [
+            {"value": "bf16", "label": "BF16 原生画质 (8.6 GB)"},
+            {"value": "int8", "label": "INT8 ConvRot 快速省显存 (4.9 GB)"},
+        ],
+        "supports_creativity": True,
+        "supports_stitch": False,
+        "supports_window_frames": False,
+        "supports_color_fix": False,
+    },
+    "kandinsky_video_sr": {
+        "id": "kandinsky_video_sr",
+        "kind": "video",
+        "role": "upscale",
+        "label": "Kandinsky 6.0 VSR 2.0 (视频精修超分 · 2×/2.25×/4×)",
+        "short_label": "Kandinsky VSR 2.0",
+        "repo_id": "PedroMarinhoDev/Kandinsky-SR-ComfyUI",
+        "summary": "2 步 π-Flow 蒸馏视频精修超分 · 皮肤/毛发微纹理细腻，支持 2× / 2.25× / 4× 与长视频滑窗，保留原音轨",
+        "default_mode": "video_upscale",
+        "modes": [
+            {"id": "video_upscale", "label": "视频超分", "max_images": 0, "max_audios": 0, "max_videos": 1, "requires_media": True},
+        ],
+        "defaults": {
+            "scale": "2x",
+            "precision": "bf16",
+            "stitch": "pixels",
+            "kernels": "fast",
+            "window_frames": 121,
+            "encoder": "auto",
+            "seed": 42,
+            "batch_count": 1,
+        },
+        "scale_options": ["2x", "2.25x", "4x"],
+        "precision_options": [
+            {"value": "bf16", "label": "BF16 原生画质"},
+            {"value": "int8", "label": "INT8 ConvRot 省显存"},
+        ],
+        "supports_creativity": False,
+        "supports_stitch": True,
+        "supports_window_frames": True,
+        "supports_color_fix": False,
+    },
+    "recavsr_upscaler": {
+        "id": "recavsr_upscaler",
+        "kind": "video",
+        "role": "upscale",
+        "label": "ReCaVSR · Wan2.2-5B (极速流式视频超分 · 1.5×/2×/4×)",
+        "short_label": "ReCaVSR 4K",
+        "repo_id": "kopper/ReCaVSR",
+        "summary": "Wan2.2-5B 1 步流式超分 + FlashDecoder · 4K 极速放大不爆显存，原生透传音轨与帧率",
+        "default_mode": "video_upscale",
+        "modes": [
+            {"id": "video_upscale", "label": "极速流式视频超分", "max_images": 0, "max_audios": 0, "max_videos": 1, "requires_media": True},
+        ],
+        "defaults": {
+            "scale": "2x",
+            "precision": "bf16",
+            "color_fix": "none",
+            "kernels": "fast",
+            "encoder": "auto",
+            "seed": 42,
+            "batch_count": 1,
+        },
+        "scale_options": ["1.5x", "2x", "4x"],
+        "precision_options": [
+            {"value": "bf16", "label": "BF16 满血主干"},
+            {"value": "int8", "label": "INT8 ConvRot 提速 1.8×"},
+        ],
+        "supports_creativity": False,
+        "supports_stitch": False,
+        "supports_window_frames": False,
+        "supports_color_fix": True,
     },
 }
 
@@ -303,6 +433,17 @@ MODEL_CATALOG: dict[str, dict[str, Any]] = {
 def static_catalog_models() -> dict[str, list[dict[str, Any]]]:
     models: dict[str, list[dict[str, Any]]] = {"image": [], "video": []}
     for spec in MODEL_CATALOG.values():
+        if spec.get("role") == "upscale":
+            continue
+        models[spec["kind"]].append(json.loads(json.dumps(spec)))
+    return models
+
+
+def static_upscale_models() -> dict[str, list[dict[str, Any]]]:
+    models: dict[str, list[dict[str, Any]]] = {"image": [], "video": []}
+    for spec in MODEL_CATALOG.values():
+        if spec.get("role") != "upscale":
+            continue
         models[spec["kind"]].append(json.loads(json.dumps(spec)))
     return models
 
@@ -351,6 +492,36 @@ def _validate_base_url(base_url: str) -> str:
     if _is_blocked_metadata_host(parsed.hostname or ""):
         raise ValueError("不允许访问云元数据或链路本地地址")
     return cleaned
+
+
+_DOWNLOAD_RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504, 520, 521, 522, 523, 524})
+_DOWNLOAD_MAX_ATTEMPTS = 5
+_DOWNLOAD_RETRY_BACKOFF_SECONDS = 1.5
+_DOWNLOAD_MAX_BACKOFF_SECONDS = 12.0
+
+
+class _RetryableDownloadError(RuntimeError):
+    """Transient media download failure eligible for retry/resume."""
+
+
+def _parse_content_range_total(header_value: str, expected_start: int) -> int | None:
+    raw = str(header_value or "").strip()
+    if not raw.lower().startswith("bytes "):
+        return None
+    spec = raw[6:].strip()
+    if "/" not in spec or "-" not in spec:
+        return None
+    range_part, total_part = spec.split("/", 1)
+    start_part, end_part = range_part.split("-", 1)
+    try:
+        start = int(start_part.strip())
+        end = int(end_part.strip())
+        total = int(total_part.strip())
+    except ValueError:
+        return None
+    if start != expected_start or end < start or total <= end:
+        return None
+    return total
 
 
 class EasyColabH3Client:
@@ -560,32 +731,117 @@ class EasyColabH3Client:
             raw = f"/minimax_api/media/{quote(raw, safe='')}"
         return urljoin(self.base_url + "/", raw.lstrip("/"))
 
-    def download_media(self, media_path_or_url: str, max_bytes: int) -> tuple[bytes, str, str]:
+    def download_media(
+        self,
+        media_path_or_url: str,
+        max_bytes: int,
+        *,
+        max_attempts: int = _DOWNLOAD_MAX_ATTEMPTS,
+        retry_backoff: float = _DOWNLOAD_RETRY_BACKOFF_SECONDS,
+    ) -> tuple[bytes, str, str]:
         url = self._resolve_media_url(media_path_or_url)
-        with requests.get(
-            url,
-            headers=self._headers(),
-            stream=True,
-            allow_redirects=False,
-            timeout=(15, 300),
-        ) as response:
-            if response.status_code == 401:
-                raise RuntimeError("Colab 云端鉴权失败，无法下载生成结果")
-            if 300 <= int(getattr(response, "status_code", 0) or 0) < 400:
-                raise RuntimeError(f"Colab 云端拒绝重定向响应（HTTP {response.status_code}）")
-            if not response.ok:
-                raise RuntimeError(f"Colab 云端媒体下载失败（HTTP {response.status_code}）")
-            content_type = str(response.headers.get("Content-Type") or "application/octet-stream")
-            chunks = []
-            total = 0
-            for chunk in response.iter_content(chunk_size=256 * 1024):
-                if not chunk:
+        attempts = max(1, int(max_attempts or 1))
+        base_delay = max(
+            0.0,
+            float(_DOWNLOAD_RETRY_BACKOFF_SECONDS if retry_backoff is None else retry_backoff),
+        )
+        buffer = bytearray()
+        expected_total: int | None = None
+        etag = ""
+        content_type = "application/octet-stream"
+        can_resume = False
+
+        for attempt in range(1, attempts + 1):
+            req_headers = self._headers()
+            if can_resume and len(buffer) > 0:
+                req_headers["Range"] = f"bytes={len(buffer)}-"
+                if etag:
+                    req_headers["If-Range"] = etag
+
+            try:
+                with requests.get(
+                    url,
+                    headers=req_headers,
+                    stream=True,
+                    allow_redirects=False,
+                    timeout=(15, 300),
+                ) as response:
+                    status = int(getattr(response, "status_code", 0) or 0)
+                    if status == 401:
+                        raise RuntimeError("Colab 云端鉴权失败，无法下载生成结果")
+                    if 300 <= status < 400:
+                        raise RuntimeError(f"Colab 云端拒绝重定向响应（HTTP {status}）")
+                    if status == 416 and len(buffer) > 0:
+                        buffer.clear()
+                        expected_total = None
+                        etag = ""
+                        can_resume = False
+                        raise _RetryableDownloadError("Colab 云端断点续传偏移无效（HTTP 416）")
+                    if status in _DOWNLOAD_RETRYABLE_STATUS_CODES:
+                        raise _RetryableDownloadError(f"Colab 云端媒体下载失败（HTTP {status}）")
+                    if not response.ok:
+                        raise RuntimeError(f"Colab 云端媒体下载失败（HTTP {status}）")
+
+                    raw_headers = getattr(response, "headers", None) or {}
+                    headers_ci = (
+                        {str(k).lower(): v for k, v in raw_headers.items()}
+                        if hasattr(raw_headers, "items")
+                        else {}
+                    )
+                    encoding = str(headers_ci.get("content-encoding") or "").strip().lower()
+                    raw_identity = encoding in {"", "identity"}
+                    resp_etag = str(headers_ci.get("etag") or "").strip()
+                    cl_raw = str(headers_ci.get("content-length") or "").strip()
+                    cl_val = int(cl_raw) if cl_raw.isdigit() else None
+
+                    if status == 206 and len(buffer) > 0:
+                        cr_total = _parse_content_range_total(
+                            str(headers_ci.get("content-range") or ""),
+                            len(buffer),
+                        )
+                        if cr_total is None or (expected_total is not None and cr_total != expected_total):
+                            buffer.clear()
+                            expected_total = None
+                            etag = ""
+                            can_resume = False
+                            raise _RetryableDownloadError("Colab 云端分片响应校验失败")
+                        if cr_total > max_bytes:
+                            raise RuntimeError("Colab 云端返回的媒体文件超过允许大小上限")
+                        expected_total = cr_total
+                        can_resume = raw_identity
+                    else:
+                        buffer.clear()
+                        content_type = str(headers_ci.get("content-type") or "application/octet-stream")
+                        etag = resp_etag
+                        if raw_identity and cl_val is not None and cl_val > 0:
+                            if cl_val > max_bytes:
+                                raise RuntimeError("Colab 云端返回的媒体文件超过允许大小上限")
+                            expected_total = cl_val
+                            can_resume = True
+                        else:
+                            expected_total = None
+                            can_resume = False
+
+                    for chunk in response.iter_content(chunk_size=256 * 1024):
+                        if not chunk:
+                            continue
+                        if len(buffer) + len(chunk) > max_bytes:
+                            raise RuntimeError("Colab 云端返回的媒体文件超过允许大小上限")
+                        buffer.extend(chunk)
+
+                    if expected_total is not None and len(buffer) < expected_total:
+                        raise _RetryableDownloadError(
+                            f"Colab 云端媒体下载不完整（已接收 {len(buffer)}/{expected_total} 字节）"
+                        )
+                    if not buffer:
+                        raise _RetryableDownloadError("Colab 云端返回了空的媒体文件")
+                    return bytes(buffer), content_type, url
+            except (_RetryableDownloadError, requests.RequestException, TimeoutError, OSError) as exc:
+                if attempt < attempts:
+                    delay = min(_DOWNLOAD_MAX_BACKOFF_SECONDS, base_delay * (2 ** (attempt - 1)))
+                    if delay > 0:
+                        time.sleep(delay)
                     continue
-                total += len(chunk)
-                if total > max_bytes:
-                    raise RuntimeError("Colab 云端返回的媒体文件超过允许大小上限")
-                chunks.append(chunk)
-        content = b"".join(chunks)
-        if not content:
-            raise RuntimeError("Colab 云端返回了空的媒体文件")
-        return content, content_type, url
+                if isinstance(exc, _RetryableDownloadError):
+                    raise RuntimeError(str(exc)) from None
+                raise RuntimeError(f"Colab 云端媒体下载失败（重试 {attempts} 次后仍中断）：{exc}") from exc

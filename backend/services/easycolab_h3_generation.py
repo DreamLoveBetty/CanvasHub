@@ -25,6 +25,7 @@ from ..provider_easycolab_h3 import (
     snap_h3_frames,
     snap_multiple_of_32,
     static_catalog_models,
+    static_upscale_models,
 )
 from ..storage_paths import write_obsidian_prompt_sidecar
 from ..video_edit.media import locate as locate_media_tool
@@ -34,7 +35,7 @@ TASK_TYPES = {"image": "easycolab-h3-image", "video": "easycolab-h3-video"}
 TERMINAL = {"succeeded", "succeeded_no_telegram", "failed", "telegram_failed", "canceled"}
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_STAGED_TOTAL_BYTES = 450 * 1024 * 1024
-MAX_OUTPUT = {"image": 64 * 1024 * 1024, "video": 512 * 1024 * 1024}
+MAX_OUTPUT = {"image": 128 * 1024 * 1024, "video": 1024 * 1024 * 1024}
 
 _PROGRESS_BAR_MARKER = "─── 实时下载/采样进度流 ───"
 _DOWNLOAD_SPEED_RE = re.compile(r"(\d+(?:\.\d+)?\s*[KMGT]?i?B/s)", re.IGNORECASE)
@@ -336,6 +337,7 @@ class EasyColabH3Service:
             "gpu": {},
             "connection_error": "",
             "models": static_catalog_models(),
+            "upscale_models": static_upscale_models(),
         }
         if colab_summary is not None:
             result["colab"] = colab_summary
@@ -857,6 +859,176 @@ class EasyColabH3Service:
         except OSError:
             pass
 
+    @staticmethod
+    def _normalize_upscale_scale(raw_scale: Any, allowed: list[str] | tuple[str, ...], default_scale: str) -> str:
+        raw = str(raw_scale or "").strip().lower()
+        if not raw:
+            return default_scale
+        norm = raw if raw.endswith("x") else f"{raw}x"
+        if norm in allowed:
+            return norm
+        try:
+            num = float(norm[:-1])
+        except ValueError:
+            return default_scale
+        for candidate in allowed:
+            try:
+                if abs(float(str(candidate).rstrip("x")) - num) < 0.01:
+                    return str(candidate)
+            except ValueError:
+                continue
+        return default_scale
+
+    def _prepare_upscale(
+        self,
+        data: dict[str, Any],
+        spec: dict[str, Any],
+        incoming: dict[str, Any],
+    ) -> tuple[str, str, dict[str, Any], dict[str, Any], dict[str, Any]]:
+        kind = str(spec["kind"])
+        req_kind = str(data.get("kind") or "").strip()
+        if req_kind and req_kind != kind:
+            raise ValueError(f"模型 {spec['short_label']} 仅支持{'图像' if kind == 'image' else '视频'}超分任务")
+
+        mode_map = {m["id"]: m for m in spec["modes"]}
+        task_mode = str(incoming.get("task_mode") or data.get("task_mode") or spec["default_mode"]).strip()
+        if task_mode not in mode_map:
+            raise ValueError(f"当前超分模型不支持任务模式：{task_mode}")
+
+        image_tokens = data.get("image_upload_tokens") or []
+        video_tokens = data.get("video_upload_tokens") or []
+        if not isinstance(image_tokens, list) or not isinstance(video_tokens, list):
+            raise ValueError("素材列表格式无效")
+
+        img_b64 = ""
+        vid_b64 = ""
+        vid_name = "source_video.mp4"
+        if kind == "image":
+            if not image_tokens:
+                raise ValueError("图像超分需要连接 1 张输入图片")
+            if len(image_tokens) > 1:
+                raise ValueError("图像超分每次仅支持 1 张输入图片")
+            raw_img, _ = self._consume_upload(image_tokens[0], "image")
+            img_b64 = base64.b64encode(raw_img).decode("ascii")
+        else:
+            if not video_tokens:
+                raise ValueError("视频超分需要连接 1 段输入视频")
+            if len(video_tokens) > 1:
+                raise ValueError("视频超分每次仅支持 1 段输入视频")
+            raw_vid, clean_vid_name = self._consume_upload(video_tokens[0], "video")
+            vid_b64 = base64.b64encode(raw_vid).decode("ascii")
+            vid_name = clean_vid_name or "source_video.mp4"
+
+        defaults = spec.get("defaults") or {}
+        allowed_scales = list(spec.get("scale_options") or ["2x", "4x"])
+        default_scale = str(defaults.get("scale") or allowed_scales[0])
+        scale = self._normalize_upscale_scale(incoming.get("scale", default_scale), allowed_scales, default_scale)
+        scale_float = float(scale.rstrip("x"))
+
+        raw_prec = str(incoming.get("precision", defaults.get("precision", "bf16")) or "bf16").strip().lower()
+        precision = "int8" if raw_prec == "int8" else "bf16"
+
+        raw_kernels = str(incoming.get("kernels", defaults.get("kernels", "fast")) or "fast").strip().lower()
+        kernels = raw_kernels if raw_kernels in {"fast", "exact"} else "fast"
+
+        raw_encoder = str(incoming.get("encoder", defaults.get("encoder", "auto")) or "auto").strip().lower()
+        encoder = raw_encoder if raw_encoder in {"auto", "hevc nvenc", "h264 nvenc", "h264"} else "auto"
+
+        creativity = self._parse_int(incoming.get("creativity", defaults.get("creativity", 4)), 4, 0, 8)
+        tile_batch_size = self._parse_int(incoming.get("tile_batch_size", defaults.get("tile_batch_size", 1)), 1, 1, 8)
+        raw_stitch = str(incoming.get("stitch", defaults.get("stitch", "pixels")) or "pixels").strip().lower()
+        stitch = raw_stitch if raw_stitch in {"pixels", "latent"} else "pixels"
+        window_frames = self._parse_int(incoming.get("window_frames", defaults.get("window_frames", 121)), 121, 41, 361)
+        overlap = round(self._parse_float(incoming.get("overlap", defaults.get("overlap", 0.2)), 0.2, 0.05, 0.5), 2)
+        fps = self._parse_int(incoming.get("fps", defaults.get("fps", 24)), 24, 12, 60)
+        raw_cf = str(incoming.get("color_fix", defaults.get("color_fix", "none")) or "none").strip().lower()
+        color_fix = raw_cf if raw_cf in {"none", "adain", "wavelet"} else "none"
+
+        raw_seed = incoming.get("seed", defaults.get("seed", 42))
+        try:
+            seed = int(raw_seed)
+        except (TypeError, ValueError):
+            seed = 42
+        randomize_seed = seed < 0
+
+        raw_prompt = str(data.get("prompt") or "").strip()
+        scale_label = scale.replace("x", "×")
+        default_prompt = (
+            f"Colab {'图像' if kind == 'image' else '视频'}超分 · "
+            f"{spec['short_label']} ({scale_label} · {precision.upper()})"
+        )
+        prompt = raw_prompt[:12000] if raw_prompt else default_prompt
+
+        upscale_opts: dict[str, Any] = {
+            "scale": scale,
+            "precision": precision,
+            "kernels": kernels,
+        }
+        if spec["id"] == "kandinsky_image_sr":
+            upscale_opts.update({"creativity": creativity, "tile_batch_size": tile_batch_size})
+        elif spec["id"] == "kandinsky_video_sr":
+            upscale_opts.update(
+                {
+                    "stitch": stitch,
+                    "window_frames": window_frames,
+                    "overlap": overlap,
+                    "encoder": encoder,
+                    "fps": fps,
+                }
+            )
+        else:
+            upscale_opts.update({"color_fix": color_fix, "encoder": encoder})
+
+        payload: dict[str, Any] = {
+            "model_id": spec["id"],
+            "task_mode": task_mode,
+            "visual_prompt": prompt,
+            "seed": 42 if randomize_seed else max(0, min(2**31 - 1, seed)),
+            "randomize_seed": randomize_seed,
+            "batch_count": 1,
+            "soundscape_prompt": "__canvashub_upscale_opts__:" + json.dumps(upscale_opts, ensure_ascii=False),
+            "recavsr_scale": scale_float,
+            "recavsr_transformer": (
+                "transformer_int8_convrot.safetensors" if precision == "int8" else "transformer.safetensors"
+            ),
+            "recavsr_kernels": kernels,
+            "recavsr_color_fix": color_fix,
+            "recavsr_encoder": encoder,
+        }
+        if kind == "image":
+            payload["ref_images_base64"] = [img_b64]
+            payload["first_frame_base64"] = img_b64
+        else:
+            payload["ref_video_base64"] = vid_b64
+            payload["ref_video_filename"] = vid_name
+
+        public_params: dict[str, Any] = {
+            "operation_kind": "upscale",
+            "task_mode": task_mode,
+            "upscale_scale": scale,
+            "upscale_precision": precision,
+            "kernels": kernels,
+            "seed": seed,
+            "batch_count": 1,
+            "reference_image_count": 1 if kind == "image" else 0,
+            "reference_video_attached": kind == "video",
+        }
+        if spec["id"] == "kandinsky_image_sr":
+            public_params.update({"creativity": creativity, "tile_batch_size": tile_batch_size})
+        elif spec["id"] == "kandinsky_video_sr":
+            public_params.update(
+                {
+                    "stitch": stitch,
+                    "window_frames": window_frames,
+                    "overlap": overlap,
+                    "encoder": encoder,
+                    "fps": fps,
+                }
+            )
+        else:
+            public_params.update({"color_fix": color_fix, "encoder": encoder})
+        return kind, prompt, spec, payload, public_params
+
     def _prepare(self, data: dict[str, Any]) -> tuple[str, str, dict[str, Any], dict[str, Any], dict[str, Any]]:
         if not isinstance(data, dict):
             raise ValueError("请求必须为对象")
@@ -864,6 +1036,9 @@ class EasyColabH3Service:
         spec = MODEL_CATALOG.get(model_id)
         if not spec:
             raise ValueError("请选择有效的 Colab 云端 MiniMax H3 模型")
+        incoming = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
+        if spec.get("role") == "upscale":
+            return self._prepare_upscale(data, spec, incoming)
         kind = str(spec["kind"])
         req_kind = str(data.get("kind") or "").strip()
         if req_kind and req_kind not in TASK_TYPES:
@@ -872,7 +1047,6 @@ class EasyColabH3Service:
         if not prompt or len(prompt) > 12000:
             raise ValueError("请输入有效的提示词（不超过 12000 字）")
 
-        incoming = data.get("parameters") if isinstance(data.get("parameters"), dict) else {}
         mode_map = {m["id"]: m for m in spec["modes"]}
         task_mode = str(incoming.get("task_mode") or data.get("task_mode") or spec["default_mode"]).strip()
         if task_mode not in mode_map:
@@ -1089,6 +1263,30 @@ class EasyColabH3Service:
         else:
             payload["num_inference_steps"] = 6
             public_params["num_inference_steps"] = 6
+            if spec.get("supports_lora"):
+                default_lora_enabled = bool(defaults.get("lora_enabled", True))
+                raw_lora_enabled = incoming.get("lora_enabled")
+                lora_enabled = (
+                    default_lora_enabled
+                    if raw_lora_enabled is None
+                    else self._parse_bool(raw_lora_enabled, default=default_lora_enabled)
+                )
+                lora_strength = self._parse_float(
+                    incoming.get("lora_strength", defaults.get("lora_strength", 0.8)),
+                    0.8,
+                    0.0,
+                    1.5,
+                )
+                public_params["lora_enabled"] = lora_enabled
+                public_params["lora_strength"] = round(lora_strength, 3)
+                payload["soundscape_prompt"] = "__canvashub_h3_image_opts__:" + json.dumps(
+                    {
+                        "lora_enabled": lora_enabled,
+                        "lora_strength": round(lora_strength, 3),
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
 
         if task_mode in {"multiref", "motion_transfer"}:
             if images_b64:
@@ -1159,7 +1357,12 @@ class EasyColabH3Service:
         if not self._slots.acquire(blocking=False):
             raise RuntimeError("Colab 云端 H3 并发任务已满，请稍后再试")
         local_id = "easycolab_h3_" + uuid.uuid4().hex
-        main_model = "Colab · H3-Image" if spec["id"] == "minimax_h3_image" else f"Colab · {spec['short_label']}"
+        is_upscale = spec.get("role") == "upscale" or public_params.get("operation_kind") == "upscale"
+        main_model = (
+            f"Colab 超分 · {spec['short_label']}"
+            if is_upscale
+            else ("Colab · H3-Image" if spec["id"] == "minimax_h3_image" else f"Colab · {spec['short_label']}")
+        )
         params: dict[str, Any] = {
             "provider": "easycolab_h3",
             "kind": kind,
@@ -1173,6 +1376,8 @@ class EasyColabH3Service:
             "frame_count": public_params.get("frame_count"),
             "telegram_enabled": data.get("telegram_enabled") is True,
         }
+        if is_upscale:
+            params["operation_kind"] = "upscale"
         if public_params.get("negative_prompt"):
             params["negative_prompt"] = public_params["negative_prompt"]
         if data.get("auto_sleep") is True or (isinstance(data.get("parameters"), dict) and data["parameters"].get("auto_sleep") is True):
@@ -1380,6 +1585,10 @@ class EasyColabH3Service:
             lines.append(f"Music: {inner['music_prompt']}")
         if inner.get("keep_ref_video_audio"):
             lines.append("Keep Ref Video Audio: true")
+        if inner.get("lora_enabled") is True:
+            lines.append(f"LoRA: kook_minimax_h3_image_chenxing (strength={inner.get('lora_strength', 0.8)})")
+        elif inner.get("lora_enabled") is False:
+            lines.append("LoRA: disabled")
         if params.get("negative_prompt"):
             lines.append(f"Negative: {params['negative_prompt']}")
         return "\n".join(part for part in lines if part) + "\n"
@@ -1533,9 +1742,10 @@ class EasyColabH3Service:
         }:
             parts.append("原声合入未生效，保留云端音频")
         timing_suffix = f"（{'，'.join(parts)}）" if parts else ""
+        prefix_text = "Colab 超分完成" if params.get("operation_kind") == "upscale" else "Colab MiniMax H3 生成完成"
         if telegram_sent:
-            return f"Colab MiniMax H3 生成完成，已发送 Telegram{timing_suffix}"
-        return f"Colab MiniMax H3 生成完成{timing_suffix or '，原始文件已归档'}"
+            return f"{prefix_text}，已发送 Telegram{timing_suffix}"
+        return f"{prefix_text}{timing_suffix or '，原始文件已归档'}"
 
     def run(self, task_id: str, body: dict[str, Any] | None = None) -> None:
         should_auto_sleep = False
@@ -1580,6 +1790,7 @@ class EasyColabH3Service:
                 self._store_remote_job(task_id, remote_job_id)
 
             failures = 0
+            last_poll_err = ""
             while time.monotonic() < deadline:
                 if self.colab_runtime is not None:
                     self.colab_runtime.touch_activity()
@@ -1592,11 +1803,27 @@ class EasyColabH3Service:
                 try:
                     result = client.job_status(remote_job_id)
                     failures = 0
-                except (requests.RequestException, RuntimeError):
+                    last_poll_err = ""
+                except (requests.RequestException, RuntimeError) as exc:
+                    err_text = str(exc or "").strip() or type(exc).__name__
+                    err_low = err_text.lower()
+                    if "job not found" in err_low or "http 404" in err_low or "鉴权失败" in err_text:
+                        raise RuntimeError(
+                            f"Colab 云端任务已丢失（{err_text[:160]}，云端服务可能已重启），请重新提交"
+                        ) from exc
+                    last_poll_err = err_text
                     failures += 1
-                    if failures >= 6:
-                        raise RuntimeError("Colab 云端任务状态连续查询失败，请检查 Colab 连接")
-                    time.sleep(3)
+                    if failures >= 8:
+                        raise RuntimeError(
+                            f"Colab 云端任务状态连续查询失败（{last_poll_err[:120]}），云端隧道可能已断开，请点击「无损探测恢复」重建连接"
+                        ) from exc
+                    self.update_task_status(
+                        task_id,
+                        "queued",
+                        f"Colab 隧道查询波动，正在重试 ({failures}/8)...",
+                        stage="polling_retry",
+                    )
+                    time.sleep(min(8, 3 + failures))
                     continue
 
                 state = str(result.get("status") or "").lower()

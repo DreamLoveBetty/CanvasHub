@@ -100,6 +100,7 @@ function makeHarness({ getGenerationEvents, getRuntimeRecentTasks, getStatus, st
     'deskStatusTipCount', 'deskStatusTipSubtitle', 'deskStatusTipTasks', 'deskStatusTipFilters',
     'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipTasksFoot', 'deskStatusTipDetailEmpty',
     'deskStatusTipDisplay',
+    'deskStatusTipMetaSection', 'deskStatusTipMetaToggle', 'deskStatusTipMetaSummary',
     'deskStatusTipMeta', 'deskStatusTipRaw', 'deskStatusTipLocateBtn', 'deskStatusTipReauthBtn',
     'deskStatusTipCopy', 'deskStatusTipClose', 'deskServiceStatus', 'deskSidecarStatus',
     'deskFallbackStatus', 'deskArchiveStatus', 'deskTelegramStatus', 'deskProgressPercent',
@@ -229,6 +230,7 @@ function makeHarness({ getGenerationEvents, getRuntimeRecentTasks, getStatus, st
     },
     clickClearDone: () => clickElement(elements.get('deskStatusTipClearDone')),
     clickLocate: () => clickElement(elements.get('deskStatusTipLocateBtn')),
+    clickMetaToggle: () => clickElement(elements.get('deskStatusTipMetaToggle')),
     flushFrames: () => {
       for (const [id, entry] of [...timers]) {
         if (entry.ms === -1) {
@@ -531,7 +533,7 @@ test('desktop.html loads desktop-task-status-store before desktop-results and co
   const html = fs.readFileSync(path.join(root, 'frontend/desktop.html'), 'utf8');
   assert.ok(html.indexOf('scripts/desktop-task-status-store.js') > html.indexOf('scripts/desktop-file-results.js'));
   assert.ok(html.indexOf('scripts/desktop-task-status-store.js') < html.indexOf('scripts/desktop-results.js'));
-  for (const id of ['deskStatusTipCount', 'deskStatusTipTasks', 'deskStatusTipFilters', 'deskStatusTipTasksFoot', 'deskStatusTipDetailEmpty', 'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipLocateBtn']) {
+  for (const id of ['deskStatusTipCount', 'deskStatusTipTasks', 'deskStatusTipFilters', 'deskStatusTipTasksFoot', 'deskStatusTipDetailEmpty', 'deskStatusTipClearDone', 'deskStatusTipTaskList', 'deskStatusTipLocateBtn', 'deskStatusTipMetaSection', 'deskStatusTipMetaToggle', 'deskStatusTipMetaSummary']) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id} in desktop.html`);
   }
   assert.ok(!html.includes('data-status-filter="all"'), 'legacy "all" tab should be removed');
@@ -922,4 +924,68 @@ test('loadRuntimeRecentTasks decouples status log from canvas nodes, prunes pre-
   assert.equal(h3.tip().dataset.multi, 'false');
   assert.equal(h3.tipSubtitle(), '#boot_b_ok');
   assert.equal(h3.elements.get('deskStatusTipLocateBtn').hidden, false);
+});
+
+test('task metadata section collapses by default, toggles cleanly, and keeps detail panel scrollable', () => {
+  const geomCss = fs.readFileSync(path.join(root, 'frontend/styles/desktop-settings-auth-geometry.css'), 'utf8');
+  const detailRule = geomCss.match(/#deskStatusTip \.desk-status-tip__detail\s*\{([^}]+)\}/);
+  assert.ok(detailRule && detailRule[1].includes('overflow-y: auto;'), 'detail panel must scroll vertically when metadata expands');
+  const rawSectionRule = geomCss.match(/#deskStatusTip \.desk-status-tip__raw-section\s*\{([^}]+)\}/);
+  assert.ok(rawSectionRule && /min-height:\s*\d+px;/.test(rawSectionRule[1]), 'raw log section must reserve minimum height');
+
+  const h = makeHarness();
+  h.context.DesktopResults.applyTask({
+    task_id: 'gpt_meta_1',
+    type: 'gpt',
+    status: 'failed',
+    stage: 'failed',
+    last_run_id: 'run_meta_1',
+    run_count: 1,
+    error_code: 'chatgpt_pool.moderation_blocked',
+    error_category: 'safety',
+    display_error: 'ChatGPT 账号池请求被上游内容审核拦截',
+    raw_error: 'Image request was blocked by upstream moderation: full detail line',
+    params: { gpt_provider_route: 'chatgpt_pool' }
+  }, 'input');
+  h.context.DesktopResults.applyTask({
+    task_id: 'gpt_meta_2',
+    type: 'gpt',
+    status: 'processing',
+    progress: 30,
+    progress_text: '生成中...'
+  }, 'n_a');
+
+  h.clickMessage();
+  h.clickFilter('failed');
+
+  const section = h.elements.get('deskStatusTipMetaSection');
+  const toggle = h.elements.get('deskStatusTipMetaToggle');
+  const summary = h.elements.get('deskStatusTipMetaSummary');
+  const meta = h.elements.get('deskStatusTipMeta');
+
+  assert.equal(section.hidden, false);
+  assert.equal(section.dataset.collapsed, 'true');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(meta.hidden, true);
+  assert.ok(meta.innerHTML.includes('chatgpt_pool.moderation_blocked'));
+  assert.match(summary.textContent, /失败/);
+  assert.match(summary.textContent, /账号池 API/);
+  assert.match(summary.textContent, /\d+ 项$/);
+
+  h.clickMetaToggle();
+  assert.equal(section.dataset.collapsed, 'false');
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  assert.equal(meta.hidden, false);
+  assert.equal(summary.textContent, '收起');
+
+  h.clickMetaToggle();
+  assert.equal(section.dataset.collapsed, 'true');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(meta.hidden, true);
+  assert.match(summary.textContent, /\d+ 项$/);
+
+  // Empty filter view hides metadata container cleanly.
+  h.clickFilter('history');
+  assert.equal(section.hidden, true);
+  assert.equal(meta.hidden, true);
 });

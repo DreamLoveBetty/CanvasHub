@@ -1,0 +1,64 @@
+/* Graphite notched card, surface, and selection ring rules for `.desk-node--colab-upscale`. */
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale {
+  --desk-node-border-width: 0px;
+  --desk-node-glass-background: transparent;
+  --desk-node-sheen-background: var(--desk-graphite-card);
+  --desk-node-selected-sheen-background: var(--desk-graphite-card);
+  color: var(--desk-graphite-ink);
+  border-color: transparent;
+  box-shadow: none;
+  isolation: isolate;
+}
+
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale::before,
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale.is-selected::after {
+  -webkit-mask:
+    linear-gradient(black 0 0) left top / 100% calc(100% - var(--desk-graphite-notch-box) + 1px) no-repeat,
+    linear-gradient(black 0 0) left bottom / calc(100% - var(--desk-graphite-notch-box) + 1px) var(--desk-graphite-notch-box) no-repeat,
+    var(--desk-graphite-notch-corner) right bottom / var(--desk-graphite-notch-box) var(--desk-graphite-notch-box) no-repeat;
+  mask:
+    linear-gradient(black 0 0) left top / 100% calc(100% - var(--desk-graphite-notch-box) + 1px) no-repeat,
+    linear-gradient(black 0 0) left bottom / calc(100% - var(--desk-graphite-notch-box) + 1px) var(--desk-graphite-notch-box) no-repeat,
+    var(--desk-graphite-notch-corner) right bottom / var(--desk-graphite-notch-box) var(--desk-graphite-notch-box) no-repeat;
+}
+
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale::before {
+  --desk-graphite-notch-box: 100px;
+  --desk-graphite-notch-corner: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M0 0H100A12 12 0 0 1 88 12H24A12 12 0 0 0 12 24V88A12 12 0 0 1 0 100Z'/%3E%3C/svg%3E");
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+  border-radius: var(--desk-radius-node);
+  background: var(--desk-graphite-card);
+  box-shadow: var(--desk-graphite-raised-shadow);
+}
+
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale.is-selected::after {
+  --desk-graphite-notch-box: 101.5px;
+  --desk-graphite-notch-corner: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 101.5 101.5'%3E%3Cpath d='M0 0H101.5A13.5 13.5 0 0 1 88 13.5H24A10.5 10.5 0 0 0 13.5 24V88A13.5 13.5 0 0 1 0 101.5Z'/%3E%3C/svg%3E");
+  position: absolute;
+  inset: -1.5px;
+  z-index: -2;
+  content: "";
+  pointer-events: none;
+  border-radius: calc(var(--desk-radius-node) + 1.5px);
+  background: var(--desk-graphite-accent);
+}
+
+body.desk-app[data-desk-style="graphite"] .desk-canvas .desk-node--colab-upscale {
+  background: transparent;
+}
+
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale .desk-colab-upscale__segmented,
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale .desk-colab-upscale__source,
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale .desk-colab-upscale__runtime,
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale .desk-colab-upscale__field :is(select, input[type="number"]) {
+  background: var(--desk-graphite-inset);
+}
+
+body.desk-app[data-desk-style="graphite"] .desk-node--colab-upscale .desk-generation-action {
+  translate: 8px 8px;
+}

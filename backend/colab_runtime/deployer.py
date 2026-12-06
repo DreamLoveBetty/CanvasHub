@@ -357,6 +357,8 @@ def _stage_password_and_build_code(
     management_password: str,
     idle_timeout_minutes: int | None,
     body_code: str,
+    *,
+    h3_image_lora_gdrive_id: str = "",
 ) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{24,256}", management_password or ""):
         raise ValueError("管理密码格式无效（需 24~256 位 URL 安全字符）")
@@ -371,6 +373,8 @@ def _stage_password_and_build_code(
         + repr("/content/" + stage)
         + "\nINITIAL_IDLE_MINUTES = "
         + repr(idle_timeout_minutes)
+        + "\nH3_IMAGE_LORA_GDRIVE_ID = "
+        + repr(str(h3_image_lora_gdrive_id or "").strip())
         + "\nLAUNCHER_SRC = "
         + repr(_CANVASHUB_LAUNCHER_PY)
         + "\nH3_IMAGE_ADDON_SRC = "
@@ -895,6 +899,20 @@ def _resilient_setup_tunnel(*args, **kwargs):
         _install_comfy_h3_image_from_stack()
     except Exception as exc:
         print(f"[CanvasHub] 注册 ComfyUI H3-Image 扩展失败: {exc}", flush=True)
+    local_host = kwargs.get("local_host") or (args[0] if len(args) > 0 else "127.0.0.1")
+    local_port = kwargs.get("local_port") or (args[1] if len(args) > 1 else 7860)
+    prefer_gradio = str(os.environ.get("CANVASHUB_PREFER_GRADIO_TUNNEL") or "").strip().lower() in {"1", "true", "yes"}
+    if not prefer_gradio:
+        try:
+            print("[CanvasHub] 优先建立 Cloudflare HTTP/2 隧道...", flush=True)
+            return _start_cloudflared(local_host, local_port)
+        except Exception as cf_exc:
+            print(f"[CanvasHub] Cloudflare 隧道暂不可用，回退 Gradio 隧道: {cf_exc}", flush=True)
+            try:
+                return _orig_setup_tunnel(*args, **kwargs)
+            except Exception as gr_exc:
+                raise RuntimeError(f"Cloudflare 隧道失败 ({cf_exc})；Gradio 隧道失败 ({gr_exc})") from gr_exc
+
     last_err = None
     for attempt in range(1, 3):
         try:
@@ -905,8 +923,6 @@ def _resilient_setup_tunnel(*args, **kwargs):
             print(f"[CanvasHub] Gradio 隧道第 {attempt} 次失败: {exc}", flush=True)
             if attempt < 2:
                 time.sleep(3)
-    local_host = kwargs.get("local_host") or (args[0] if len(args) > 0 else "127.0.0.1")
-    local_port = kwargs.get("local_port") or (args[1] if len(args) > 1 else 7860)
     try:
         return _start_cloudflared(local_host, local_port)
     except Exception as cf_exc:
@@ -1079,6 +1095,8 @@ with open(log_path, "w") as out_f:
     child_env = {**os.environ, "EASYCOLAB_ADMIN_PASSWORD": admin_password}
     if INITIAL_IDLE_MINUTES is not None:
         child_env["EASYCOLAB_IDLE_TIMEOUT_MINUTES"] = str(INITIAL_IDLE_MINUTES)
+    if globals().get("H3_IMAGE_LORA_GDRIVE_ID"):
+        child_env["CANVASHUB_H3_IMAGE_LORA_GDRIVE_ID"] = str(H3_IMAGE_LORA_GDRIVE_ID)
     proc = subprocess.Popen(
         [sys.executable, "-u", "/content/_canvashub_launcher.py"],
         cwd="/content",
@@ -1315,6 +1333,7 @@ def upload_and_start_server(
     *,
     management_password: str,
     idle_timeout_minutes: int | None = None,
+    h3_image_lora_gdrive_id: str = "",
     proxies: dict[str, str] | None = None,
     cancel_event: threading.Event | None = None,
     on_log: Callable[[str], None] | None = None,
@@ -1335,7 +1354,13 @@ def upload_and_start_server(
     if on_log:
         on_log("正在配置云端环境与鉴权隧道（首次冷启动约 40~90 秒，含备用隧道）...")
     def _prepare_boot() -> str:
-        return _stage_password_and_build_code(contents, management_password, idle_timeout_minutes, _FULL_BOOT_SCRIPT)
+        return _stage_password_and_build_code(
+            contents,
+            management_password,
+            idle_timeout_minutes,
+            _FULL_BOOT_SCRIPT,
+            h3_image_lora_gdrive_id=h3_image_lora_gdrive_id,
+        )
 
     code = _prepare_boot()
     outputs = _execute_on_runtime(
@@ -1382,6 +1407,7 @@ def recover_running_tunnel(
     stored_password: str = "",
     new_password: str = "",
     idle_timeout_minutes: int | None = None,
+    h3_image_lora_gdrive_id: str = "",
     proxies: dict[str, str] | None = None,
     cancel_event: threading.Event | None = None,
     on_log: Callable[[str], None] | None = None,
@@ -1424,7 +1450,13 @@ def recover_running_tunnel(
     _upload_with_retries(contents, Path(app_py_path), "content/app.py")
     _upload_with_retries(contents, Path(runtime_auth_path), "content/runtime_auth.py")
     def _prepare_hot_restart() -> str:
-        return _stage_password_and_build_code(contents, active_password, idle_timeout_minutes, _HOT_RESTART_SCRIPT)
+        return _stage_password_and_build_code(
+            contents,
+            active_password,
+            idle_timeout_minutes,
+            _HOT_RESTART_SCRIPT,
+            h3_image_lora_gdrive_id=h3_image_lora_gdrive_id,
+        )
 
     code = _prepare_hot_restart()
     restart_outputs = _execute_on_runtime(

@@ -67,8 +67,8 @@
     "sha256": "9cdf441bd6e55ee8c1832260c49f3519b9666c309cdf696eb89cabfba213b246"
    },
    "scripts/desktop-canvas-easycolab-h3.js": {
-    "v": "20261204-colab-ref-audio1",
-    "sha256": "f94af09aa57096473e4d11a27ec2eba4d6905bdd903176864c9532afe74ca179"
+    "v": "20261206-pih3-s3-1",
+    "sha256": "275ad58df9beb1d1b33afc0aaec9f5f4cc1a71585811722a599c8a24493326e5"
    },
    "scripts/desktop-canvas-generation-config.js": {
     "v": "20261106-comfy-switches1",
@@ -207,16 +207,16 @@
     "sha256": "7a198dbe2a760e25718fa08bbd28cd2db1168603af944e2ddecdb2a49eec426a"
    },
    "scripts/desktop-canvas.js": {
-    "v": "20261129-colab-direct2",
-    "sha256": "3e4a1433649882ce667bc5ca821c32569571af888fb0301a9966f485d6dcd9c1"
+    "v": "20261205-colab-upscale1",
+    "sha256": "a6f38faa024fc636dd4fcf16c8935f725d5c171af4875ca40614e65329e1a5b8"
    },
    "scripts/desktop-colab-api.js": {
     "v": "20261202-audit-fix1",
     "sha256": "4c84db6c7ce5e309753ff8ecf1fc9e4fea5a2f6bbd3ef2a1b5a6ca06c6288ab5"
    },
    "scripts/desktop-colab-settings.js": {
-    "v": "20261202-colab-copy1",
-    "sha256": "b176c9f5cfc25dad53425fdd978735509d5be08fe5510a176b244ce3ec905d55"
+    "v": "20261205-colab-upscale1",
+    "sha256": "54383d0f5af0fe30dacb49bbb7866443e7df93a20fd9782ab29392f872dc55f3"
    },
    "scripts/desktop-color-bloom.js": {
     "v": "20261019-color-drag1",
@@ -247,8 +247,8 @@
     "sha256": "7c8830b17e12b30caa4b53b7a253c69b5bc9cd8bc5b6a0bac8d98b888c1cfd3e"
    },
    "scripts/desktop-easycolab-h3-model.js": {
-    "v": "20261204-colab-video-ref1",
-    "sha256": "a1f31f80ba56e584a07cfdd115523eff5b4017a911e96578121127a4bf376429"
+    "v": "20261206-pih3-s3-1",
+    "sha256": "24df8c0b94641b4dbe72398bf7ced0694554b1038468130de469da7f7a71d8b1"
    },
    "scripts/desktop-file-results.js": {
     "v": "20261122-b5-perf1",
@@ -303,8 +303,8 @@
     "sha256": "408e4e2f7307d95c4532f2302dfd877986af23a2b150253c62cacace581fb5ed"
    },
    "scripts/desktop-i18n.js": {
-    "v": "20261122-b5-perf1",
-    "sha256": "a445762b5847e416b0cea8229df636ee12907ca7905712a81a300f256ee02376"
+    "v": "20261205-status-meta-collapse1",
+    "sha256": "6a3e33fef15da068d400b285d106fc2930104fb15ce8690d2a38d97fcfaef962"
    },
    "scripts/desktop-kandinsky-sr-api.js": {
     "v": "20261127-kandinsky-sr1",
@@ -483,8 +483,8 @@
     "sha256": "8a6ae84c4547a02ef53ffb3b4288719b1b9ed5188d7743c05e4258a065412e7a"
    },
    "scripts/desktop-results.js": {
-    "v": "20261204-runtime-tasks1",
-    "sha256": "ab163ef743dc08f33a032adc9fa136263717fdcf204dc0a6d10a54f2aca8427f"
+    "v": "20261205-status-meta-collapse1",
+    "sha256": "f550018a7e786c491fbfc663102346ee8a3dcb76a776e64721474e01486935f9"
    },
    "scripts/desktop-runner-slider.js": {
     "v": "20261123-slime-obsidian2",
@@ -783,8 +783,8 @@
     "sha256": "d5116c6956b9518a921c993ab1db75f9c6febd56443361093909efacfdf49332"
    },
    "styles/desktop-settings-auth-geometry.css": {
-    "v": "20261204-status-ui4",
-    "sha256": "f60f98fa299f9e104f5d7e3fa53e356729f5c6827821f304553916132b65cc98"
+    "v": "20261205-status-meta-collapse1",
+    "sha256": "a5e58de3b87ed25bbe158cb669db98c9332014cce1be6dd443cd536a826c7c69"
    },
    "styles/desktop-settings-auth.css": {
     "v": "20261123-b6-polish1",
@@ -795,8 +795,8 @@
     "sha256": "e8d0477697a792594607f84bc8ba43d71191b12db435f215c2af94153622a11b"
    },
    "styles/desktop-shell.css": {
-    "v": "20261204-status-ui4",
-    "sha256": "13310ca7994e4c81dfacfbb84230e1639b9011086a816e357289ab628cc6251e"
+    "v": "20261205-status-meta-collapse1",
+    "sha256": "93423099aedd0f6a5339bbcc98b4a3da435de2abe42d635b22d61de2c2da7160"
    },
    "styles/desktop-tokens.css": {
     "v": "20261204-status-ui1",

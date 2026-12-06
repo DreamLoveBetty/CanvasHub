@@ -1,0 +1,407 @@
+/* Paint, layout, and tokens for the built-in Colab Super-Resolution (`colab_upscale`) node. */
+body.desk-app .desk-node--colab-upscale {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 360px;
+  padding: 16px;
+  border: 1px solid var(--desk-node-stroke);
+  border-radius: var(--desk-node-radius);
+  background: var(--desk-node-sheen-background), var(--desk-node-glass-background);
+  color: var(--desk-node-ink);
+  box-shadow: var(--desk-node-glass-shadow);
+  overflow: visible;
+}
+
+body.desk-app .desk-node--colab-upscale::before {
+  display: none;
+}
+
+body.desk-app .desk-node--colab-upscale [hidden] {
+  display: none;
+}
+
+body.desk-app .desk-node--colab-upscale.is-selected {
+  border-color: var(--desk-node-selection-stroke);
+}
+
+body.desk-app .desk-node--colab-upscale:has(.desk-select-shell.is-open, .desk-select-menu.is-closing) {
+  z-index: 30;
+}
+
+body.desk-app .desk-colab-upscale__header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 12px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-upscale__header > div {
+  flex: 1;
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-upscale__header strong {
+  display: block;
+  font-size: var(--desk-font-size-panel-title);
+  font-weight: var(--desk-font-weight-semibold);
+  color: var(--desk-node-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.desk-app .desk-colab-upscale__header small {
+  display: block;
+  margin-top: 3px;
+  font-size: var(--desk-font-size-micro);
+  color: var(--desk-node-muted-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.desk-app .desk-colab-upscale__icon {
+  width: 38px;
+  height: 38px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--desk-color-accent-soft);
+  color: var(--desk-color-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+body.desk-app .desk-colab-upscale__icon svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+body.desk-app .desk-colab-upscale__body {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 9px;
+  font-size: var(--desk-font-size-label);
+}
+
+body.desk-app .desk-colab-upscale__mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+body.desk-app .desk-colab-upscale__segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 auto;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 10px;
+  background: var(--desk-node-glass-background);
+  border: 1px solid var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-upscale__seg-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: var(--desk-font-size-caption);
+  font-weight: var(--desk-font-weight-semibold);
+  color: var(--desk-node-muted-ink);
+  background: transparent;
+  cursor: pointer;
+}
+
+body.desk-app .desk-colab-upscale__seg-btn.is-active {
+  background: var(--desk-color-accent-soft);
+  color: var(--desk-color-accent);
+}
+
+body.desk-app .desk-colab-upscale__seg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+body.desk-app .desk-colab-upscale__lock-chip {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: var(--desk-font-size-micro);
+  font-weight: var(--desk-font-weight-semibold);
+  color: var(--desk-color-accent);
+  background: var(--desk-color-accent-soft);
+  border: 1px solid var(--desk-color-accent);
+}
+
+body.desk-app .desk-colab-upscale__source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--desk-color-border-faint);
+  background: var(--desk-node-glass-background);
+  font-size: var(--desk-font-size-caption);
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-upscale__source.is-ready {
+  border-color: var(--desk-color-accent);
+  background: var(--desk-color-accent-soft);
+}
+
+body.desk-app .desk-colab-upscale__source-badge {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: var(--desk-font-size-micro);
+  font-weight: var(--desk-font-weight-semibold);
+  color: var(--desk-node-ink);
+  background: var(--desk-node-glass-background);
+  border: 1px solid var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-upscale__source.is-ready .desk-colab-upscale__source-badge {
+  color: var(--desk-color-accent);
+  border-color: var(--desk-color-accent);
+}
+
+body.desk-app .desk-colab-upscale__source-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--desk-node-muted-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.desk-app .desk-colab-upscale__source.is-ready .desk-colab-upscale__source-text {
+  color: var(--desk-node-ink);
+}
+
+body.desk-app .desk-colab-upscale__model-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+body.desk-app .desk-colab-upscale__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.desk-app .desk-colab-upscale__field > span {
+  font-size: var(--desk-font-size-caption);
+  color: var(--desk-node-muted-ink);
+  line-height: 1.25;
+}
+
+body.desk-app .desk-colab-upscale__field :is(select, input[type="number"]) {
+  width: 100%;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--desk-color-border-faint);
+  border-radius: 8px;
+  background: var(--desk-node-glass-background);
+  color: var(--desk-node-ink);
+  font: inherit;
+  font-size: var(--desk-font-size-label);
+  outline: none;
+}
+
+body.desk-app .desk-colab-upscale__field :is(select, input[type="number"]):focus-visible {
+  border-color: var(--desk-color-accent);
+  box-shadow: 0 0 0 2px var(--desk-color-accent-soft);
+}
+
+body.desk-app .desk-colab-upscale__wide {
+  grid-column: 1 / -1;
+}
+
+body.desk-app .desk-colab-upscale__summary {
+  margin: 0;
+  font-size: var(--desk-font-size-micro);
+  line-height: 1.4;
+  color: var(--desk-node-muted-ink);
+}
+
+body.desk-app .desk-colab-upscale__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+  overflow: visible;
+  min-height: 0;
+}
+
+body.desk-app .desk-colab-upscale__grid .desk-select-shell,
+body.desk-app .desk-colab-upscale__model-wrap .desk-select-shell {
+  width: 100%;
+}
+
+body.desk-app .desk-colab-upscale__grid:has(.desk-select-shell.is-open, .desk-select-menu.is-closing),
+body.desk-app .desk-colab-upscale__model-wrap:has(.desk-select-shell.is-open, .desk-select-menu.is-closing) {
+  z-index: 80;
+}
+
+body.desk-app .desk-colab-upscale__footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--desk-node-muted-ink);
+}
+
+body.desk-app .desk-colab-upscale__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+body.desk-app .desk-colab-upscale__runtime {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--desk-color-border-faint);
+  background: var(--desk-node-glass-background);
+}
+
+body.desk-app .desk-colab-upscale__runtime-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+body.desk-app .desk-colab-upscale__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--desk-node-muted-ink);
+}
+
+body.desk-app .desk-colab-upscale__dot.is-online {
+  background: var(--desk-color-accent);
+  box-shadow: 0 0 0 3px var(--desk-color-accent-soft);
+}
+
+body.desk-app .desk-colab-upscale__dot.is-ready,
+body.desk-app .desk-colab-upscale__dot.is-warn {
+  background: var(--desk-color-accent);
+}
+
+body.desk-app .desk-colab-upscale__runtime-text {
+  font-size: var(--desk-font-size-micro);
+  color: var(--desk-node-muted-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.desk-app .desk-colab-upscale__runtime-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+body.desk-app .desk-colab-upscale__mini-btn,
+body.desk-app .desk-colab-upscale__icon-btn,
+body.desk-app .desk-colab-upscale__resend-btn {
+  appearance: none;
+  border: 1px solid var(--desk-color-border-faint);
+  border-radius: 7px;
+  padding: 2px 7px;
+  height: 22px;
+  font-size: var(--desk-font-size-micro);
+  font-weight: var(--desk-font-weight-semibold);
+  color: var(--desk-node-ink);
+  background: var(--desk-node-glass-background);
+  cursor: pointer;
+}
+
+body.desk-app .desk-colab-upscale__mini-btn {
+  color: var(--desk-color-accent);
+  border-color: var(--desk-color-accent);
+  background: var(--desk-color-accent-soft);
+}
+
+body.desk-app .desk-colab-upscale__mini-btn.is-danger {
+  color: var(--desk-node-ink);
+  border-color: var(--desk-color-border-faint);
+}
+
+body.desk-app .desk-colab-upscale__icon-btn {
+  padding: 0 6px;
+}
+
+body.desk-app .desk-colab-upscale__toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+body.desk-app .desk-colab-upscale__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--desk-font-size-micro);
+  color: var(--desk-node-muted-ink);
+  cursor: pointer;
+  user-select: none;
+}
+
+body.desk-app .desk-colab-upscale__check input[type="checkbox"] {
+  accent-color: var(--desk-color-accent);
+  margin: 0;
+}
+
+body.desk-app .desk-colab-upscale__run {
+  margin-left: auto;
+  flex: none;
+}
+
+body.desk-app .desk-colab-upscale__run[aria-busy="true"] {
+  opacity: 1;
+  cursor: progress;
+}
+
+body.desk-app .desk-colab-upscale__progress {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+body.desk-app .desk-colab-upscale__progress [data-colab-upscale-bar] {
+  display: block;
+  min-width: 8%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--desk-color-accent);
+}

@@ -777,6 +777,7 @@
     '停止': 'Stop',
     '取消正在生成的任务': 'Cancel running task',
     '任务状态详情': 'Task Status Details',
+    '任务详情': 'Task Details',
     '任务状态': 'Task Status',
     '当前任务': 'Current Task',
     '给用户看的信息': 'Brief Info',

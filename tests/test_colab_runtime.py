@@ -1733,19 +1733,20 @@ class ColabRoutesAndSettingsIntegrationTests(unittest.TestCase):
 
             spec = app_globals["MODEL_CATALOG"]["minimax_h3_image"]
             self.assertEqual(spec["comfy_pack_id"], "minimax_h3_image")
-            self.assertEqual(spec["approx_size_gb"], 53.17)
+            self.assertEqual(spec["approx_size_gb"], 53.47)
             self.assertEqual(
                 [fn for fn, _ in spec["files"]],
                 [
                     "diffusion_models/minimax_h3_image_pruned_bf16.safetensors",
                     "text_encoders/qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors",
                     "vae/minimax_h3_image_vae_fp16.safetensors",
+                    "loras/kook_minimax_h3_image_chenxing.safetensors",
                 ],
             )
             pack = next(p for p in app_globals["COMFY_PRESET_WORKFLOW_PACKS"] if p["id"] == "minimax_h3_image")
             self.assertEqual(pack["workflows"], [])
             self.assertEqual(pack["custom_nodes"], [])
-            self.assertEqual(len(pack["models"]), 3)
+            self.assertEqual(len(pack["models"]), 4)
             self.assertIn("minimax_h3_image", app_globals["BUILTIN_MODEL_IDS"])
 
             req_obj = types.SimpleNamespace(
@@ -2131,6 +2132,86 @@ class ColabRoutesAndSettingsIntegrationTests(unittest.TestCase):
         self.assertEqual(eros_prompt["1"]["inputs"]["unet_name"], "10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors")
         self.assertEqual(eros_prompt["10"]["inputs"]["sampler_name"], "lcm")
 
+    def test_sulphur3_pih3_registration_and_prompt_patching(self):
+        from types import SimpleNamespace
+        from backend.colab_runtime import h3_image_comfy_addon as addon
+
+        s3_t2va_graph = {
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "s3.safetensors", "weight_dtype": "default"}},
+            "2": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0], "shift_video": 12.0, "shift_audio": 3.0}},
+            "3": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors", "type": "minimax"}},
+            "4": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"}},
+            "5": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_audio_vae_fp32.safetensors"}},
+            "7": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["3", 0], "text": ""}},
+            "8": {"class_type": "MiniMaxH3TextToVideo", "inputs": {"clip": ["3", 0], "prompt": "s3 pih3 test", "width": 1344, "height": 768, "length": 362}},
+            "9": {"class_type": "BasicScheduler", "inputs": {"model": ["2", 0], "scheduler": "simple", "steps": 20, "denoise": 1.0}},
+            "10": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "res_multistep"}},
+            "11": {"class_type": "RandomNoise", "inputs": {"noise_seed": 42}},
+            "12": {"class_type": "CFGGuider", "inputs": {"model": ["18", 0], "positive": ["8", 0], "negative": ["7", 0], "cfg": 1.0}},
+            "13": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["11", 0], "guider": ["12", 0], "sampler": ["10", 0], "sigmas": ["9", 0], "latent_image": ["8", 1]}},
+            "14": {"class_type": "VAEDecode", "inputs": {"samples": ["13", 0], "vae": ["4", 0]}},
+            "15": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["13", 0], "vae": ["5", 0]}},
+            "16": {"class_type": "CreateVideo", "inputs": {"images": ["14", 0], "audio": ["15", 0], "fps": 24}},
+            "17": {"class_type": "LoadH3Corrector", "inputs": {"corrector": "s3_corrector.safetensors"}},
+            "18": {"class_type": "ApplyH3Corrector", "inputs": {"model": ["2", 0], "corrector": ["17", 0]}},
+            "19": {"class_type": "SaveVideo", "inputs": {"video": ["16", 0], "filename_prefix": "video/test"}},
+        }
+        rewritten, _ = addon.patch_comfy_h3_video_prompt(s3_t2va_graph)
+        # Pure helper with Spark SM120
+        spark_graph, ok_spark = addon.patch_comfy_h3_sulphur3_pih3_prompt(
+            rewritten, lora_name=addon.PIH3_4STEP_LORA, spark_node_name="MiniMaxH3SparkAttentionSM120", steps=4
+        )
+        self.assertTrue(ok_spark)
+        for dead in ("7", "17", "18"):
+            self.assertNotIn(dead, spark_graph)
+        self.assertEqual(spark_graph["1"]["inputs"]["unet_name"], "s3.safetensors")
+        self.assertEqual(spark_graph["40"]["class_type"], "Load LakonLab Adapter")
+        self.assertEqual(spark_graph["40"]["inputs"]["adapter_name"], addon.PIH3_4STEP_LORA)
+        self.assertEqual(spark_graph["2"]["inputs"]["model"], ["40", 0])
+        self.assertEqual(spark_graph["41"]["class_type"], "MiniMaxH3SparkAttentionSM120")
+        self.assertEqual(spark_graph["41"]["inputs"]["model"], ["2", 0])
+        self.assertEqual(spark_graph["41"]["inputs"]["steps"], 4)
+        self.assertEqual(spark_graph["9"]["class_type"], "pi-Flow Scheduler")
+        self.assertEqual(spark_graph["9"]["inputs"]["model"], ["41", 0])
+        self.assertEqual(spark_graph["9"]["inputs"]["steps"], 4)
+        self.assertEqual(spark_graph["9"]["inputs"]["max_raw_t"], 1.0)
+        self.assertEqual(spark_graph["9"]["inputs"]["final_step_size_scale"], 0.5)
+        self.assertEqual(spark_graph["10"]["inputs"]["sampler_name"], "euler")
+        self.assertEqual(spark_graph["12"]["class_type"], "BasicGuider")
+        self.assertEqual(spark_graph["12"]["inputs"]["model"], ["41", 0])
+        self.assertEqual(spark_graph["14"]["class_type"], "VAEDecode")
+        self.assertEqual(spark_graph["15"]["class_type"], "VAEDecodeAudio")
+        self.assertEqual(spark_graph["8"]["class_type"], "MiniMaxH3ImageToVideo")
+
+        # Pure helper fallback to dense when spark_node_name is empty
+        dense_graph, ok_dense = addon.patch_comfy_h3_sulphur3_pih3_prompt(
+            rewritten, lora_name=addon.PIH3_4STEP_LORA, spark_node_name="", steps=4
+        )
+        self.assertTrue(ok_dense)
+        self.assertNotIn("41", dense_graph)
+        self.assertEqual(dense_graph["9"]["inputs"]["model"], ["2", 0])
+        self.assertEqual(dense_graph["12"]["inputs"]["model"], ["2", 0])
+
+        # Registration in addon metadata
+        app_globals = {
+            "MODEL_CATALOG": {},
+            "COMFY_PRESET_WORKFLOW_PACKS": [],
+            "BUILTIN_MODEL_IDS": set(),
+            "_CACHED_FILE_STATUS_MAP": {addon.SULPHUR3_PIH3_MODEL_ID: (1.0, {})},
+        }
+        self.assertTrue(addon.install_comfy_h3_image_addon(app_globals))
+        self.assertIn(addon.SULPHUR3_PIH3_MODEL_ID, app_globals["MODEL_CATALOG"])
+        self.assertIn(addon.SULPHUR3_PIH3_MODEL_ID, app_globals["BUILTIN_MODEL_IDS"])
+        self.assertNotIn(addon.SULPHUR3_PIH3_MODEL_ID, app_globals["_CACHED_FILE_STATUS_MAP"])
+        s3pi_spec = app_globals["MODEL_CATALOG"][addon.SULPHUR3_PIH3_MODEL_ID]
+        self.assertEqual(s3pi_spec["repo_id"], addon.SULPHUR3_REPO_ID)
+        self.assertEqual(s3pi_spec["pipeline_arch"], "comfy_h3_sulphur3")
+        self.assertEqual(len(s3pi_spec["files"]), 5)
+        self.assertTrue(any(f"loras/{addon.PIH3_4STEP_LORA}" == rel for rel, _ in s3pi_spec["files"]))
+        s3pi_pack = next(p for p in app_globals["COMFY_PRESET_WORKFLOW_PACKS"] if p["id"] == addon.SULPHUR3_PIH3_MODEL_ID)
+        self.assertEqual(len(s3pi_pack["models"]), 5)
+        self.assertEqual(s3pi_pack["custom_nodes"][0]["name"], "ComfyUI-piFlow")
+
     def test_live_speed_hf_downloader_publishes_speed_and_eta(self):
         from backend.colab_runtime import h3_image_comfy_addon as addon
 
@@ -2295,6 +2376,401 @@ class ColabRoutesAndSettingsIntegrationTests(unittest.TestCase):
             installed_names = {item["name"] for item in install_calls[0]}
             self.assertEqual(installed_names, {"ComfyUI-BFSNodes", "ComfyUI-VideoHelperSuite"})
             self.assertEqual(restart_calls, [(False, True)])
+
+    def test_h3_image_chenxing_lora_graph_deployer_env_and_multisource_download(self):
+        import io
+        import json
+        import struct
+        import types
+        from backend.colab_runtime import h3_image_comfy_addon as addon
+
+        def make_safetensors_bytes(payload_len: int = 2048) -> bytes:
+            hdr = json.dumps({"__metadata__": {"format": "pt"}}).encode("utf-8")
+            return struct.pack("<Q", len(hdr)) + hdr + (b"\x01" * payload_len)
+
+        # 1) build_comfy_h3_image_prompt wires LoraLoaderModelOnly when enabled and omits when empty/0.
+        g_on = addon.build_comfy_h3_image_prompt(
+            prompt="portrait",
+            width=2048,
+            height=2048,
+            seed=7,
+            lora_name=addon.H3_IMAGE_CHENXING_LORA,
+            lora_strength=0.8,
+        )
+        self.assertEqual(g_on["10"]["class_type"], "LoraLoaderModelOnly")
+        self.assertEqual(g_on["10"]["inputs"]["model"], ["1", 0])
+        self.assertEqual(g_on["10"]["inputs"]["lora_name"], addon.H3_IMAGE_CHENXING_LORA)
+        self.assertAlmostEqual(g_on["10"]["inputs"]["strength_model"], 0.8)
+        self.assertEqual(g_on["29"]["inputs"]["model"], ["10", 0])
+        self.assertEqual(g_on["30"]["inputs"]["model"], ["10", 0])
+
+        g_zero = addon.build_comfy_h3_image_prompt(
+            prompt="portrait",
+            width=2048,
+            height=2048,
+            seed=7,
+            lora_name=addon.H3_IMAGE_CHENXING_LORA,
+            lora_strength=0.0,
+        )
+        self.assertNotIn("10", g_zero)
+        self.assertEqual(g_zero["29"]["inputs"]["model"], ["1", 0])
+
+        # 2) parse_h3_image_options defaults, explicit toggle off, and strength clamping.
+        self.assertEqual(addon.parse_h3_image_options(None), {"lora_enabled": True, "lora_strength": 0.8})
+        req_custom = types.SimpleNamespace(
+            soundscape_prompt=addon.H3_IMAGE_OPTS_PREFIX + json.dumps({"lora_enabled": False, "lora_strength": 2.4})
+        )
+        self.assertEqual(addon.parse_h3_image_options(req_custom), {"lora_enabled": False, "lora_strength": 1.5})
+
+        # 3) Deployer injects CANVASHUB_H3_IMAGE_LORA_GDRIVE_ID into remote child_env when configured.
+        staged_contents = mock.Mock()
+        staged = deployer._stage_password_and_build_code(
+            staged_contents,
+            "b" * 32,
+            20,
+            deployer._REMOTE_LAUNCH_AND_POLL,
+            h3_image_lora_gdrive_id="driveFileId123",
+        )
+        self.assertIn("H3_IMAGE_LORA_GDRIVE_ID = 'driveFileId123'", staged)
+        self.assertIn('child_env["CANVASHUB_H3_IMAGE_LORA_GDRIVE_ID"]', deployer._REMOTE_LAUNCH_AND_POLL)
+
+        # 4) Multi-source downloader tries Google Drive first, strips HF_TOKEN, and falls back to ModelScope on HTML.
+        st_bytes = make_safetensors_bytes(4096)
+        seen_headers: list[tuple[str, dict[str, str]]] = []
+
+        class _MockResp:
+            def __init__(self, body: bytes, headers: dict[str, str], url: str, status: int = 200):
+                self._buf = io.BytesIO(body)
+                self.headers = headers
+                self._url = url
+                self.status = status
+
+            def geturl(self):
+                return self._url
+
+            def read(self, n=-1):
+                return self._buf.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        # Case A: Google Drive returns 200 direct safetensors stream; ModelScope not touched.
+        class _OpenerGDriveOK:
+            def open(self, req, timeout=25):
+                seen_headers.append((req.full_url, {k.lower(): v for k, v in req.header_items()}))
+                return _MockResp(
+                    st_bytes,
+                    {"Content-Type": "application/octet-stream", "Content-Length": str(len(st_bytes))},
+                    req.full_url,
+                    status=200,
+                )
+
+        app_g = {"MODEL_CATALOG": {}, "COMFY_PRESET_WORKFLOW_PACKS": [], "fast_parallel_hf_download": lambda **kw: "hf"}
+        addon.install_comfy_h3_image_addon(app_g)
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.dict(os.environ, {"CANVASHUB_H3_IMAGE_LORA_GDRIVE_ID": "gd_id_ok", "HF_TOKEN": "hf_secret"}),
+                mock.patch.object(addon.urllib.request, "build_opener", return_value=_OpenerGDriveOK()),
+            ):
+                p_ok = app_g["fast_parallel_hf_download"](
+                    repo_id=addon.H3_IMAGE_CHENXING_LORA_REPO_SPEC,
+                    filename=addon.H3_IMAGE_CHENXING_LORA_MS_FILE,
+                    dest_dir=tmp,
+                    hf_token="hf_secret",
+                )
+            self.assertEqual(Path(p_ok).read_bytes(), st_bytes)
+            self.assertEqual(len(seen_headers), 1)
+            self.assertIn("drive.usercontent.google.com/download?id=gd_id_ok", seen_headers[0][0])
+            self.assertNotIn("authorization", seen_headers[0][1])
+
+        # Case B: Google Drive returns HTML warning page -> falls back to ModelScope URL-encoded path.
+        seen_headers.clear()
+
+        class _OpenerFallbackMS:
+            def open(self, req, timeout=25):
+                seen_headers.append((req.full_url, {k.lower(): v for k, v in req.header_items()}))
+                if "drive.usercontent.google.com" in req.full_url:
+                    return _MockResp(b"<html>quota</html>", {"Content-Type": "text/html"}, req.full_url, status=200)
+                return _MockResp(
+                    st_bytes,
+                    {"Content-Type": "application/octet-stream", "Content-Length": str(len(st_bytes))},
+                    req.full_url,
+                    status=200,
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.dict(os.environ, {"CANVASHUB_H3_IMAGE_LORA_GDRIVE_ID": "gd_quota"}),
+                mock.patch.object(addon.urllib.request, "build_opener", return_value=_OpenerFallbackMS()),
+            ):
+                p_fb = app_g["fast_parallel_hf_download"](
+                    repo_id=addon.H3_IMAGE_CHENXING_LORA_REPO_SPEC,
+                    filename=addon.H3_IMAGE_CHENXING_LORA_MS_FILE,
+                    dest_dir=tmp,
+                    hf_token="hf_secret",
+                )
+            self.assertEqual(Path(p_fb).read_bytes(), st_bytes)
+            self.assertEqual(len(seen_headers), 2)
+            self.assertIn("modelscope.cn/models/KookYan/KOOK-Minimax-H3-image-chenxing-AIGC/resolve/master/", seen_headers[1][0])
+            self.assertNotIn("authorization", seen_headers[1][1])
+
+        # Case C: On-demand download during inference attaches LoraLoaderModelOnly, while explicit off skips it.
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            comfy_root = Path(tmp) / "ComfyUI"
+            (comfy_root / "input").mkdir(parents=True)
+            out_dir = comfy_root / "output" / "image"
+            out_dir.mkdir(parents=True)
+            big = Image.new("RGB", (256, 256))
+            big.putdata([(i % 255, (i * 5) % 255, (i * 11) % 255) for i in range(256 * 256)])
+            big.save(out_dir / "out.png")
+
+            submitted_prompts = []
+            dl_calls = []
+
+            def fake_dl(repo_id, filename, dest_dir, hf_token="", num_connections=8):
+                dl_calls.append((repo_id, filename, dest_dir))
+                out = Path(dest_dir) / filename
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(st_bytes)
+                return str(out)
+
+            def fake_json(url, payload=None, timeout=10.0):
+                if "/object_info/LoraLoaderModelOnly" in url:
+                    return {"LoraLoaderModelOnly": {"input": {"required": {"lora_name": [[addon.H3_IMAGE_CHENXING_LORA]]}}}}
+                if url.endswith("/prompt"):
+                    submitted_prompts.append(payload["prompt"])
+                    return {"prompt_id": f"pid-{len(submitted_prompts)}"}
+                if "/history/" in url:
+                    return {
+                        url.rsplit("/", 1)[-1]: {
+                            "status": {"completed": True, "status_str": "success"},
+                            "outputs": {"9": {"images": [{"filename": "out.png", "subfolder": "image", "type": "output"}]}},
+                        }
+                    }
+                return {}
+
+            inf_globals = {
+                "COMFY_BACKEND": 28188,
+                "COMFY_PRESET_WORKFLOW_PACKS": [],
+                "MODEL_CATALOG": {},
+                "_CACHED_FILE_STATUS_MAP": {"minimax_h3_image": (1.0, {})},
+                "_comfy_api_json_request": fake_json,
+                "_resolve_comfyui_persistence_paths": lambda: (str(comfy_root), str(comfy_root), "local_only", "SSD", False),
+                "fast_parallel_hf_download": fake_dl,
+                "_run_async_generation_job": lambda jid, r: inf_globals["run_minimax_h3_image_inference"](
+                    {"port": 28188}, "studio portrait", 2048, 2048, 42
+                ),
+            }
+            addon.install_comfy_h3_image_addon(inf_globals)
+            inf_globals["fast_parallel_hf_download"] = fake_dl
+
+            with mock.patch("backend.colab_runtime.h3_image_comfy_addon.time.sleep", return_value=None):
+                inf_globals["_run_async_generation_job"]("j-lora-on", types.SimpleNamespace())
+                self.assertEqual(len(dl_calls), 1)
+                self.assertTrue((comfy_root / "models" / "loras" / addon.H3_IMAGE_CHENXING_LORA).is_file())
+                self.assertEqual(submitted_prompts[-1]["10"]["class_type"], "LoraLoaderModelOnly")
+                self.assertEqual(submitted_prompts[-1]["29"]["inputs"]["model"], ["10", 0])
+
+                # Toggle off skips node 10 without downloading or injecting LoRA.
+                req_off = types.SimpleNamespace(
+                    soundscape_prompt=addon.H3_IMAGE_OPTS_PREFIX + json.dumps({"lora_enabled": False, "lora_strength": 0.8})
+                )
+                inf_globals["_run_async_generation_job"]("j-lora-off", req_off)
+                self.assertNotIn("10", submitted_prompts[-1])
+                self.assertEqual(submitted_prompts[-1]["29"]["inputs"]["model"], ["1", 0])
+
+    def test_universal_spark_h3_prompt_patching_and_auto_injection(self):
+        import sys
+        import types
+        from backend.colab_runtime import h3_image_comfy_addon as addon
+
+        def _make_8step_graph(*, unet="10Eros_Max_8stepTurbo_v1.0_hybrid-int8_HQ.safetensors", sampler="lcm", with_bfs=False):
+            g = {
+                "1": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
+                "2": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0], "shift_video": 12.0, "shift_audio": 3.0}},
+                "3": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3vl.safetensors", "type": "minimax"}},
+                "4": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"}},
+                "5": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_audio_vae_fp32.safetensors"}},
+                "8": {"class_type": "MiniMaxH3ReferenceToVideo", "inputs": {"clip": ["3", 0], "vae": ["4", 0], "audio_vae": ["5", 0], "prompt": "demo", "width": 1056, "height": 608, "length": 124}},
+                "9": {"class_type": "BasicScheduler", "inputs": {"model": ["2", 0], "scheduler": "simple", "steps": 8, "denoise": 1.0}},
+                "10": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": sampler}},
+                "12": {"class_type": "BasicGuider", "inputs": {"model": ["2", 0], "conditioning": ["8", 0]}},
+            }
+            if with_bfs:
+                g["32"] = {
+                    "class_type": "BFSMiniMaxH3NativeTemporal",
+                    "inputs": {"model": ["2", 0], "attention_backend": "flash partitions (no compile)"},
+                }
+                g["9"]["inputs"]["model"] = ["32", 0]
+                g["12"]["inputs"]["model"] = ["32", 0]
+            return g
+
+        # 1) 10Eros-Max / TriPRISM (8-step): fidelity + 20% warmup, rewires BasicScheduler & BasicGuider.
+        eros_graph = _make_8step_graph()
+        eros_patched, ok_eros = addon.patch_comfy_h3_spark_attention_prompt(
+            eros_graph, spark_node_name="MiniMaxH3SparkAttentionSM120", steps=8
+        )
+        self.assertTrue(ok_eros)
+        self.assertEqual(eros_patched["41"]["class_type"], "MiniMaxH3SparkAttentionSM120")
+        self.assertEqual(eros_patched["41"]["inputs"]["model"], ["2", 0])
+        self.assertEqual(eros_patched["41"]["inputs"]["mode"], "fidelity")
+        self.assertEqual(eros_patched["41"]["inputs"]["warmup_mode"], "warmup_ratio")
+        self.assertAlmostEqual(eros_patched["41"]["inputs"]["warmup_ratio"], 0.2)
+        self.assertEqual(eros_patched["41"]["inputs"]["steps"], 8)
+        self.assertEqual(eros_patched["41"]["inputs"]["sparse_scope"], "target-video")
+        self.assertFalse(eros_patched["41"]["inputs"]["strict"])
+        self.assertEqual(eros_patched["9"]["inputs"]["model"], ["41", 0])
+        self.assertEqual(eros_patched["12"]["inputs"]["model"], ["41", 0])
+
+        # Idempotent / skip when Spark node is already in the graph (e.g. Sulphur-3 pi-H3 1.5).
+        s3_t2va = {
+            "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "s3.safetensors"}},
+            "2": {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": ["1", 0], "shift_video": 12.0, "shift_audio": 3.0}},
+            "4": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"}},
+            "8": {"class_type": "MiniMaxH3ImageToVideo", "inputs": {"clip": ["3", 0], "vae": ["4", 0], "prompt": "p"}},
+            "9": {"class_type": "BasicScheduler", "inputs": {"model": ["2", 0], "steps": 20}},
+            "10": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "res_multistep"}},
+            "12": {"class_type": "CFGGuider", "inputs": {"model": ["18", 0], "positive": ["8", 0], "cfg": 1.0}},
+            "17": {"class_type": "LoadH3Corrector", "inputs": {"corrector": "s3_corrector.safetensors"}},
+            "18": {"class_type": "ApplyH3Corrector", "inputs": {"model": ["2", 0], "corrector": ["17", 0]}},
+        }
+        pih3_graph, _ = addon.patch_comfy_h3_sulphur3_pih3_prompt(
+            s3_t2va, lora_name=addon.PIH3_4STEP_LORA, spark_node_name="MiniMaxH3SparkAttentionSM120", steps=4
+        )
+        pih3_again, ok_again = addon.patch_comfy_h3_spark_attention_prompt(
+            pih3_graph, spark_node_name="MiniMaxH3SparkAttentionSM120"
+        )
+        self.assertFalse(ok_again)
+        self.assertIs(pih3_again, pih3_graph)
+        self.assertEqual(pih3_graph["41"]["inputs"]["mode"], "speed")
+        self.assertEqual(pih3_graph["41"]["inputs"]["warmup_ratio"], 0.0)
+
+        # 2) Sulphur-3 with ApplyH3Corrector (20-step): rewires BasicScheduler + ApplyH3Corrector, keeps CFGGuider -> ["18", 0].
+        s3_spark, ok_s3 = addon.patch_comfy_h3_spark_attention_prompt(
+            s3_t2va, spark_node_name="MiniMaxH3SparkAttentionSM120", steps=20
+        )
+        self.assertTrue(ok_s3)
+        self.assertEqual(s3_spark["41"]["inputs"]["steps"], 20)
+        self.assertEqual(s3_spark["41"]["inputs"]["mode"], "fidelity")
+        self.assertAlmostEqual(s3_spark["41"]["inputs"]["warmup_ratio"], 0.2)
+        self.assertEqual(s3_spark["9"]["inputs"]["model"], ["41", 0])
+        self.assertEqual(s3_spark["18"]["inputs"]["model"], ["41", 0])
+        self.assertEqual(s3_spark["12"]["inputs"]["model"], ["18", 0])
+
+        # 3) Skips cleanly when BFSMiniMaxH3NativeTemporal is present (TARA motion transfer).
+        tara_bfs = _make_8step_graph(with_bfs=True)
+        tara_out, ok_bfs = addon.patch_comfy_h3_spark_attention_prompt(
+            tara_bfs, spark_node_name="MiniMaxH3SparkAttentionSM120"
+        )
+        self.assertFalse(ok_bfs)
+        self.assertIs(tara_out, tara_bfs)
+        self.assertNotIn("41", tara_out)
+
+        # 4) End-to-end _wrapped_build_comfy_h3_api_prompt_for_request across models + safe fallback + negative install cache.
+        fake_torch_sm120 = types.ModuleType("torch")
+        fake_torch_sm120.cuda = types.SimpleNamespace(
+            is_available=lambda: True,
+            get_device_capability=lambda _idx=0: (12, 0),
+        )
+        spark_loaded = [True]
+
+        def _fake_json(url, payload=None, timeout=5.0):
+            if "/object_info/MiniMaxH3SparkAttentionSM120" in url:
+                return {"MiniMaxH3SparkAttentionSM120": {"input": {"required": {}}}} if spark_loaded[0] else {}
+            if "/object_info/LoadH3Corrector" in url:
+                return {"LoadH3Corrector": {"input": {"required": {}}}}
+            if "/object_info/BFSMiniMaxH3NativeTemporal" in url:
+                return {"BFSMiniMaxH3NativeTemporal": {"input": {"required": {}}}}
+            return {}
+
+        def _fake_builder(pipeline_arch, req=None, *_args, **_kwargs):
+            mid = str(getattr(req, "model_id", "") or "")
+            if pipeline_arch == "comfy_h3_sulphur3":
+                return {k: {**v, "inputs": dict(v["inputs"])} for k, v in s3_t2va.items()}
+            with_bfs = mid == "minimax_h3_ref2va_tara" and getattr(req, "task_mode", "") == "motion_transfer"
+            return _make_8step_graph(with_bfs=with_bfs)
+
+        app_globals = {
+            "COMFY_BACKEND": 28188,
+            "COMFYUI_STATE": {"local_port": 28188, "is_running": True},
+            "MODEL_CATALOG": {},
+            "COMFY_PRESET_WORKFLOW_PACKS": [],
+            "_comfy_api_json_request": _fake_json,
+            "_build_comfy_h3_api_prompt_for_request": _fake_builder,
+        }
+        self.assertTrue(addon.install_comfy_h3_image_addon(app_globals))
+        wrapped = app_globals["_build_comfy_h3_api_prompt_for_request"]
+
+        with mock.patch.dict(sys.modules, {"torch": fake_torch_sm120}):
+            p_tri = wrapped("comfy_h3_10eros_max", types.SimpleNamespace(model_id="minimax_h3_triprism", num_inference_steps=8))
+            self.assertEqual(p_tri["41"]["class_type"], "MiniMaxH3SparkAttentionSM120")
+            self.assertEqual(p_tri["1"]["inputs"]["unet_name"], addon.TRIPRISM_UNET)
+            self.assertEqual(p_tri["9"]["inputs"]["model"], ["41", 0])
+            self.assertEqual(p_tri["12"]["inputs"]["model"], ["41", 0])
+
+            p_eros = wrapped("comfy_h3_10eros_max", types.SimpleNamespace(model_id="minimax_h3_10eros_max", num_inference_steps=8))
+            self.assertEqual(p_eros["41"]["class_type"], "MiniMaxH3SparkAttentionSM120")
+            self.assertEqual(p_eros["9"]["inputs"]["model"], ["41", 0])
+
+            p_s3 = wrapped("comfy_h3_sulphur3", types.SimpleNamespace(model_id="minimax_h3_sulphur3", num_inference_steps=20))
+            self.assertEqual(p_s3["41"]["class_type"], "MiniMaxH3SparkAttentionSM120")
+            self.assertEqual(p_s3["41"]["inputs"]["steps"], 20)
+            self.assertEqual(p_s3["18"]["inputs"]["model"], ["41", 0])
+            self.assertEqual(p_s3["12"]["inputs"]["model"], ["18", 0])
+
+            p_tara_multi = wrapped(
+                "comfy_h3_ref2va_tara",
+                types.SimpleNamespace(model_id="minimax_h3_ref2va_tara", task_mode="multiref", num_inference_steps=8),
+            )
+            self.assertEqual(p_tara_multi["41"]["class_type"], "MiniMaxH3SparkAttentionSM120")
+
+            p_tara_motion = wrapped(
+                "comfy_h3_ref2va_tara",
+                types.SimpleNamespace(model_id="minimax_h3_ref2va_tara", task_mode="motion_transfer", num_inference_steps=8),
+            )
+            self.assertNotIn("41", p_tara_motion)
+            self.assertEqual(p_tara_motion["9"]["inputs"]["model"], ["32", 0])
+
+        # Safe fallback when CUDA is unavailable
+        fake_torch_cpu = types.ModuleType("torch")
+        fake_torch_cpu.cuda = types.SimpleNamespace(is_available=lambda: False)
+        with mock.patch.dict(sys.modules, {"torch": fake_torch_cpu}):
+            p_cpu = wrapped("comfy_h3_10eros_max", types.SimpleNamespace(model_id="minimax_h3_triprism", num_inference_steps=8))
+            self.assertNotIn("41", p_cpu)
+            self.assertEqual(p_cpu["9"]["inputs"]["model"], ["2", 0])
+
+        # Negative install caching: one failed Spark install prevents retry on subsequent prompts.
+        with tempfile.TemporaryDirectory() as tmp:
+            install_attempts = []
+            spark_loaded[0] = False
+            fail_globals = {
+                "COMFY_BACKEND": 28188,
+                "COMFYUI_STATE": {"local_port": 28188, "is_running": True},
+                "MODEL_CATALOG": {},
+                "COMFY_PRESET_WORKFLOW_PACKS": [],
+                "_comfy_api_json_request": _fake_json,
+                "_resolve_comfyui_persistence_paths": lambda: (tmp, tmp, "local_only", "SSD", False),
+                "_install_comfy_pack_custom_nodes": lambda *_a, **_kw: install_attempts.append("install") or True,
+                "start_comfyui_core": lambda **_kw: (False, "spark missing after restart"),
+                "_build_comfy_h3_api_prompt_for_request": _fake_builder,
+            }
+            self.assertTrue(addon.install_comfy_h3_image_addon(fail_globals))
+            fail_wrapped = fail_globals["_build_comfy_h3_api_prompt_for_request"]
+            fake_sys = types.SimpleNamespace(platform="linux", executable=sys.executable)
+            with (
+                mock.patch.dict(sys.modules, {"torch": fake_torch_sm120}),
+                mock.patch.object(addon, "os", types.SimpleNamespace(name="posix", path=os.path)),
+                mock.patch.object(addon, "sys", fake_sys),
+            ):
+                p1 = fail_wrapped("comfy_h3_10eros_max", types.SimpleNamespace(model_id="minimax_h3_triprism", num_inference_steps=8))
+                p2 = fail_wrapped("comfy_h3_10eros_max", types.SimpleNamespace(model_id="minimax_h3_10eros_max", num_inference_steps=8))
+            self.assertNotIn("41", p1)
+            self.assertNotIn("41", p2)
+            self.assertEqual(len(install_attempts), 1)
 
 
 if __name__ == "__main__":

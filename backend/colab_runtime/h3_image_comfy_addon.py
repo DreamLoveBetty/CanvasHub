@@ -1,5 +1,6 @@
 """Colab runtime addon switching MiniMax-H3-Image to native ComfyUI Pruned BF16,
-adding TriPRISM 3-way merge support, and streaming live HuggingFace download speed."""
+adding TriPRISM 3-way merge, Kandinsky ImageSR/VSR 2.0 & ReCaVSR upscaling,
+multi-model ComfyUI VRAM co-residency, and live HuggingFace download speed."""
 from __future__ import annotations
 
 from collections import deque
@@ -7,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import re
+import shutil
+import struct
 import sys
 import threading
 import time
@@ -20,9 +23,17 @@ from typing import Any
 H3_IMAGE_UNET = "minimax_h3_image_pruned_bf16.safetensors"
 H3_IMAGE_CLIP = "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors"
 H3_IMAGE_VAE = "minimax_h3_image_vae_fp16.safetensors"
+H3_IMAGE_CHENXING_LORA = "kook_minimax_h3_image_chenxing.safetensors"
+H3_IMAGE_CHENXING_LORA_MS_REPO = "KookYan/KOOK-Minimax-H3-image-chenxing-AIGC"
+H3_IMAGE_CHENXING_LORA_MS_FILE = "KOOK-Minimax-H3-image-尘星.safetensors"
+H3_IMAGE_CHENXING_LORA_REPO_SPEC = (
+    f"gdrive_env:CANVASHUB_H3_IMAGE_LORA_GDRIVE_ID|modelscope:{H3_IMAGE_CHENXING_LORA_MS_REPO}"
+)
+H3_IMAGE_OPTS_PREFIX = "__canvashub_h3_image_opts__:"
+H3_IMAGE_LORA_DEFAULT_STRENGTH = 0.8
 H3_IMAGE_REPO_ID = "Comfy-Org/MiniMax-H3-Image"
 H3_IMAGE_CLIP_REPO_ID = "Momoking/Qwen3-VL-32B-Heretic-MiniMax-H3-NVFP4"
-H3_IMAGE_APPROX_GB = 53.17
+H3_IMAGE_APPROX_GB = 53.47
 
 TRIPRISM_MODEL_ID = "minimax_h3_triprism"
 TRIPRISM_REPO_ID = "OliviaRossi/Minimax-H3-Sulphur3-10Erosmax-SingularityV2-TriPrism"
@@ -31,18 +42,80 @@ TRIPRISM_VIDEO_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
 TRIPRISM_AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
 TRIPRISM_VIDEO_VAE_REPO_ID = "Comfy-Org/MiniMax-H3"
 TRIPRISM_APPROX_GB = 55.33
+
+SULPHUR3_PIH3_MODEL_ID = "minimax_h3_sulphur3_pih3"
+SULPHUR3_REPO_ID = "SulphurAI/Sulphur-3"
+SULPHUR3_UNET = "s3.safetensors"
+PIH3_REPO_ID = "Lakonik/pi-H3"
+PIH3_4STEP_LORA = "pi_h3_1_5_4step_adapter.safetensors"
+PIH3_4STEP_LORA_REPO_PATH = "pi_h3_1_5_4step_adapter/diffusion_pytorch_model.safetensors"
+SULPHUR3_PIH3_APPROX_GB = 55.72
+PIFLOW_NODE_SPEC = {
+    "type": "git",
+    "name": "ComfyUI-piFlow",
+    "url": "https://github.com/Lakonik/ComfyUI-piFlow.git",
+    "subdir": "ComfyUI-piFlow",
+}
+SPARK_H3_NODE_BY_CAP = {
+    (12, 0): ("sm120", "MiniMaxH3SparkAttentionSM120"),
+    (8, 9): ("sm89", "MiniMaxH3SparkAttentionSM89"),
+    (8, 6): ("sm86", "MiniMaxH3SparkAttentionSM86"),
+}
+SPARK_H3_NODE_PREFIX = "MiniMaxH3SparkAttention"
+SPARK_H3_DEFAULT_MODE = "fidelity"
+SPARK_H3_DEFAULT_WARMUP_RATIO = 0.2
+SPARK_H3_RELEASE_BASE = "https://github.com/zechengtang/Spark-H3/releases/download/comfyui-v0.2.0"
+
+KANDINSKY_IMAGE_SR_MODEL_ID = "kandinsky_image_sr"
+KANDINSKY_VIDEO_SR_MODEL_ID = "kandinsky_video_sr"
+RECAVSR_MODEL_ID = "recavsr_upscaler"
+KANDINSKY_SR_REPO_ID = "PedroMarinhoDev/Kandinsky-SR-ComfyUI"
+FLUX1_VAE_REPO_ID = "Comfy-Org/Lumina_Image_2.0_Repackaged"
+FLUX1_VAE_FILENAME = "ae.safetensors"
+FLUX1_VAE_REPO_PATH = "split_files/vae/ae.safetensors"
+
+KANDINSKY_IMAGE_SR_BF16 = "kandinsky_image_sr_2.0_bf16.safetensors"
+KANDINSKY_IMAGE_SR_INT8 = "kandinsky_image_sr_2.0_int8_convrot.safetensors"
+KANDINSKY_VSR_BF16 = "kandinsky6_vsr_2.0_distilled2steps_bf16.safetensors"
+KANDINSKY_VSR_INT8 = "kandinsky6_vsr_2.0_distilled2steps_int8_convrot.safetensors"
+KANDINSKY_KVAE_BF16 = "kandinsky_kvae_3d_2.0_t4s16_bf16.safetensors"
+KANDINSKY_LU_X2_BF16 = "kandinsky6_sr_latent_upscaler_x2_bf16.safetensors"
+KANDINSKY_LU_X4_BF16 = "kandinsky6_sr_latent_upscaler_x4_bf16.safetensors"
+KANDINSKY_IMAGE_SR_APPROX_GB = 13.85
+KANDINSKY_VIDEO_SR_APPROX_GB = 12.43
+
+KANDINSKY_SR_NODE_SPEC = {
+    "type": "git",
+    "name": "ComfyUI-KandinskySR",
+    "url": "https://github.com/PedroMarinhoDev/ComfyUI-KandinskySR.git",
+    "subdir": "ComfyUI-KandinskySR",
+}
+RECAVSR_NODE_SPEC = {
+    "type": "git",
+    "name": "ComfyUI-ReCaVSR",
+    "url": "https://github.com/PedroMarinhoDev/ComfyUI-ReCaVSR.git",
+    "subdir": "ComfyUI-ReCaVSR",
+}
+UPSCALE_OPTS_PREFIX = "__canvashub_upscale_opts__:"
+_UPSCALER_MIN_FREE_VRAM_GB = {
+    KANDINSKY_IMAGE_SR_MODEL_ID: 14.0,
+    KANDINSKY_VIDEO_SR_MODEL_ID: 18.0,
+    RECAVSR_MODEL_ID: 20.0,
+}
 _FAST_PARALLEL_MIN_BYTES = 32 * 1024 * 1024
 
 H3_IMAGE_PACK_MODELS = [
     ("diffusion_models", H3_IMAGE_UNET, H3_IMAGE_REPO_ID, f"diffusion_models/{H3_IMAGE_UNET}", 37.47),
     ("text_encoders", H3_IMAGE_CLIP, H3_IMAGE_CLIP_REPO_ID, H3_IMAGE_CLIP, 14.61),
     ("vae", H3_IMAGE_VAE, H3_IMAGE_REPO_ID, f"vae/{H3_IMAGE_VAE}", 1.09),
+    ("loras", H3_IMAGE_CHENXING_LORA, H3_IMAGE_CHENXING_LORA_REPO_SPEC, H3_IMAGE_CHENXING_LORA_MS_FILE, 0.30),
 ]
 
 H3_IMAGE_CATALOG_FILES = [
     (f"diffusion_models/{H3_IMAGE_UNET}", "MiniMax-H3-Image Pruned BF16 图像主干 (37.47 GB)"),
     (f"text_encoders/{H3_IMAGE_CLIP}", "Heretic 无审核 Qwen3-VL 32B NVFP4 编码器 (14.61 GB，与视频共享)"),
     (f"vae/{H3_IMAGE_VAE}", "MiniMax-H3-Image FP16 图像 VAE (1.09 GB)"),
+    (f"loras/{H3_IMAGE_CHENXING_LORA}", "KOOK 尘星写实 LoRA (0.30 GB，默认启用，优先谷歌网盘)"),
 ]
 
 TRIPRISM_PACK_MODELS = [
@@ -59,7 +132,95 @@ TRIPRISM_CATALOG_FILES = [
     (f"vae/{TRIPRISM_AUDIO_VAE}", "MiniMax-H3 32kHz 立体声音频 VAE fp32 (0.56 GB，共享)"),
 ]
 
+SULPHUR3_PIH3_PACK_MODELS = [
+    ("vae", TRIPRISM_VIDEO_VAE, TRIPRISM_VIDEO_VAE_REPO_ID, f"vae/{TRIPRISM_VIDEO_VAE}", 2.62),
+    ("vae", TRIPRISM_AUDIO_VAE, TRIPRISM_VIDEO_VAE_REPO_ID, f"vae/{TRIPRISM_AUDIO_VAE}", 0.56),
+    ("text_encoders", H3_IMAGE_CLIP, H3_IMAGE_CLIP_REPO_ID, H3_IMAGE_CLIP, 14.61),
+    ("diffusion_models", SULPHUR3_UNET, SULPHUR3_REPO_ID, SULPHUR3_UNET, 37.46),
+    ("loras", PIH3_4STEP_LORA, PIH3_REPO_ID, PIH3_4STEP_LORA_REPO_PATH, 0.47),
+]
+
+SULPHUR3_PIH3_CATALOG_FILES = [
+    (f"diffusion_models/{SULPHUR3_UNET}", "Sulphur-3 满血无限制 DiT BF16 主干 s3.safetensors (37.5 GB)"),
+    (f"loras/{PIH3_4STEP_LORA}", "pi-H3 1.5 纯蒸馏 4 步加速器 LoRA (0.47 GB · Non-DWD 高画质)"),
+    (f"text_encoders/{H3_IMAGE_CLIP}", "Heretic 无审核 Qwen3-VL 32B NVFP4 编码器 (14.61 GB，共享)"),
+    (f"vae/{TRIPRISM_VIDEO_VAE}", "MiniMax-H3 视频 VAE int8 (2.62 GB，共享)"),
+    (f"vae/{TRIPRISM_AUDIO_VAE}", "MiniMax-H3 32kHz 立体声音频 VAE fp32 (0.56 GB，共享)"),
+]
+
+KANDINSKY_IMAGE_SR_PACK_MODELS = [
+    (
+        "diffusion_models",
+        KANDINSKY_IMAGE_SR_BF16,
+        KANDINSKY_SR_REPO_ID,
+        f"diffusion_models/kandinsky-sr/{KANDINSKY_IMAGE_SR_BF16}",
+        8.64,
+    ),
+    (
+        "diffusion_models",
+        KANDINSKY_IMAGE_SR_INT8,
+        KANDINSKY_SR_REPO_ID,
+        f"diffusion_models/kandinsky-sr/{KANDINSKY_IMAGE_SR_INT8}",
+        4.90,
+    ),
+    ("vae", FLUX1_VAE_FILENAME, FLUX1_VAE_REPO_ID, FLUX1_VAE_REPO_PATH, 0.31),
+]
+
+KANDINSKY_IMAGE_SR_CATALOG_FILES = [
+    (f"diffusion_models/{KANDINSKY_IMAGE_SR_BF16}", "Kandinsky ImageSR 2.0 BF16 主干 (8.64 GB)"),
+    (f"diffusion_models/{KANDINSKY_IMAGE_SR_INT8}", "Kandinsky ImageSR 2.0 INT8 ConvRot 省显存主干 (4.90 GB)"),
+    (f"vae/{FLUX1_VAE_FILENAME}", "FLUX.1 AE VAE (0.31 GB，非门控镜像)"),
+]
+
+KANDINSKY_VIDEO_SR_PACK_MODELS = [
+    (
+        "diffusion_models",
+        KANDINSKY_VSR_BF16,
+        KANDINSKY_SR_REPO_ID,
+        f"diffusion_models/kandinsky-sr/{KANDINSKY_VSR_BF16}",
+        3.04,
+    ),
+    (
+        "diffusion_models",
+        KANDINSKY_VSR_INT8,
+        KANDINSKY_SR_REPO_ID,
+        f"diffusion_models/kandinsky-sr/{KANDINSKY_VSR_INT8}",
+        1.87,
+    ),
+    (
+        "vae",
+        KANDINSKY_KVAE_BF16,
+        KANDINSKY_SR_REPO_ID,
+        f"vae/kandinsky-sr/{KANDINSKY_KVAE_BF16}",
+        3.32,
+    ),
+    (
+        "latent_upscale_models",
+        KANDINSKY_LU_X2_BF16,
+        KANDINSKY_SR_REPO_ID,
+        f"latent_upscale_models/kandinsky-sr/{KANDINSKY_LU_X2_BF16}",
+        1.45,
+    ),
+    (
+        "latent_upscale_models",
+        KANDINSKY_LU_X4_BF16,
+        KANDINSKY_SR_REPO_ID,
+        f"latent_upscale_models/kandinsky-sr/{KANDINSKY_LU_X4_BF16}",
+        2.75,
+    ),
+]
+
+KANDINSKY_VIDEO_SR_CATALOG_FILES = [
+    (f"diffusion_models/{KANDINSKY_VSR_BF16}", "Kandinsky 6.0 VSR 2.0 2-step DiT BF16 主干 (3.04 GB)"),
+    (f"diffusion_models/{KANDINSKY_VSR_INT8}", "Kandinsky 6.0 VSR 2.0 INT8 ConvRot 主干 (1.87 GB)"),
+    (f"vae/{KANDINSKY_KVAE_BF16}", "Kandinsky KVAE 3D 2.0 视频编解码器 (3.32 GB)"),
+    (f"latent_upscale_models/{KANDINSKY_LU_X2_BF16}", "Kandinsky VSR ×2/×2.25 潜空间放大器 (1.45 GB)"),
+    (f"latent_upscale_models/{KANDINSKY_LU_X4_BF16}", "Kandinsky VSR ×4 潜空间放大器 (2.75 GB)"),
+]
+
 _ACTIVE_JOB_CTX = threading.local()
+_COMFY_STASH_CTX = threading.local()
+_LORA_DOWNLOAD_LOCK = threading.Lock()
 _SKIP_COMFY_TUNNEL_MARKER = "__CANVASHUB_SKIP_PUBLIC_COMFY_TUNNEL__"
 _COMFY_START_WRAP_LOCK = threading.Lock()
 
@@ -189,6 +350,48 @@ def _snap_dim_32(value: Any, *, default: int = 2048) -> int:
     return max(512, (raw // 32) * 32)
 
 
+def parse_h3_image_options(req_obj: Any) -> dict[str, Any]:
+    """Extract H3-Image LoRA options from ``req_obj.soundscape_prompt`` marker."""
+    raw_opts: dict[str, Any] = {}
+    if req_obj is not None:
+        raw_marker = str(getattr(req_obj, "soundscape_prompt", "") or "").strip()
+        if raw_marker.startswith(H3_IMAGE_OPTS_PREFIX):
+            body = raw_marker[len(H3_IMAGE_OPTS_PREFIX):].strip()
+            try:
+                parsed = json.loads(body)
+                if isinstance(parsed, dict):
+                    raw_opts = parsed
+            except Exception:
+                raw_opts = {}
+
+    raw_enabled = raw_opts.get(
+        "lora_enabled",
+        getattr(req_obj, "lora_enabled", True) if req_obj is not None else True,
+    )
+    if isinstance(raw_enabled, str):
+        lora_enabled = raw_enabled.strip().lower() not in {"0", "false", "no", "off"}
+    elif raw_enabled is None:
+        lora_enabled = True
+    else:
+        lora_enabled = bool(raw_enabled)
+
+    raw_strength = raw_opts.get(
+        "lora_strength",
+        getattr(req_obj, "lora_strength", H3_IMAGE_LORA_DEFAULT_STRENGTH)
+        if req_obj is not None
+        else H3_IMAGE_LORA_DEFAULT_STRENGTH,
+    )
+    try:
+        lora_strength = max(0.0, min(1.5, float(raw_strength)))
+    except (TypeError, ValueError):
+        lora_strength = H3_IMAGE_LORA_DEFAULT_STRENGTH
+
+    return {
+        "lora_enabled": lora_enabled,
+        "lora_strength": round(lora_strength, 3),
+    }
+
+
 def build_comfy_h3_image_prompt(
     *,
     prompt: str,
@@ -198,6 +401,8 @@ def build_comfy_h3_image_prompt(
     ref_image_filenames: list[str] | tuple[str, ...] | None = None,
     save_prefix: str = "image/comfy_h3_image",
     tiled_vae_schema: dict[str, Any] | bool | None = None,
+    lora_name: str = "",
+    lora_strength: float = H3_IMAGE_LORA_DEFAULT_STRENGTH,
 ) -> dict[str, Any]:
     """Build a core-node ComfyUI API graph matching workflows/h3_image."""
     w = _snap_dim_32(width, default=2048)
@@ -208,6 +413,11 @@ def build_comfy_h3_image_prompt(
     )
     refs = [str(name).strip() for name in (ref_image_filenames or []) if str(name).strip()][:9]
     seed_int = abs(int(seed)) % (2**50 - 1)
+    clean_lora = str(lora_name or "").strip()
+    try:
+        eff_lora_strength = max(0.0, min(1.5, float(lora_strength)))
+    except (TypeError, ValueError):
+        eff_lora_strength = H3_IMAGE_LORA_DEFAULT_STRENGTH
 
     graph: dict[str, Any] = {
         "1": {
@@ -223,6 +433,18 @@ def build_comfy_h3_image_prompt(
             "inputs": {"vae_name": H3_IMAGE_VAE},
         },
     }
+
+    model_ref: list[Any] = ["1", 0]
+    if clean_lora and eff_lora_strength > 0.0:
+        graph["10"] = {
+            "class_type": "LoraLoaderModelOnly",
+            "inputs": {
+                "model": ["1", 0],
+                "lora_name": clean_lora,
+                "strength_model": round(eff_lora_strength, 4),
+            },
+        }
+        model_ref = ["10", 0]
 
     cond_inputs: dict[str, Any] = {
         "prompt": clean_prompt,
@@ -240,11 +462,11 @@ def build_comfy_h3_image_prompt(
     graph["28"] = {"class_type": "RandomNoise", "inputs": {"noise_seed": seed_int}}
     graph["29"] = {
         "class_type": "BasicGuider",
-        "inputs": {"model": ["1", 0], "conditioning": ["5", 0]},
+        "inputs": {"model": list(model_ref), "conditioning": ["5", 0]},
     }
     graph["30"] = {
         "class_type": "BasicScheduler",
-        "inputs": {"scheduler": "sgm_uniform", "steps": 6, "denoise": 1.0, "model": ["1", 0]},
+        "inputs": {"scheduler": "sgm_uniform", "steps": 6, "denoise": 1.0, "model": list(model_ref)},
     }
     graph["36"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "lcm"}}
     graph["27"] = {
@@ -297,6 +519,68 @@ def _default_json_request(url: str, payload: dict[str, Any] | None = None, timeo
     with opener.open(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw) if raw.strip() else {}
+
+
+def _filter_comfy_history_outputs(resp: Any) -> Any:
+    """Strip non-output media items (such as LoadVideo inputs and previews) from /history JSON."""
+    if not isinstance(resp, dict):
+        return resp
+    filtered_resp: dict[str, Any] = {}
+    for key, entry in resp.items():
+        if not isinstance(entry, dict) or not isinstance(entry.get("outputs"), dict):
+            filtered_resp[key] = entry
+            continue
+        new_outputs: dict[str, Any] = {}
+        for node_id, node_out in entry["outputs"].items():
+            if not isinstance(node_out, dict):
+                new_outputs[node_id] = node_out
+                continue
+            cleaned_out = dict(node_out)
+            for media_key in ("audio", "videos", "images", "gifs"):
+                items = cleaned_out.get(media_key)
+                if isinstance(items, list):
+                    cleaned_out[media_key] = [
+                        item
+                        for item in items
+                        if not isinstance(item, dict)
+                        or str(item.get("type") or "output").strip().lower() == "output"
+                    ]
+            new_outputs[node_id] = cleaned_out
+        cleaned_entry = dict(entry)
+        cleaned_entry["outputs"] = new_outputs
+        filtered_resp[key] = cleaned_entry
+    return filtered_resp
+
+
+def _free_comfy_vram_if_tight(
+    base_url: str,
+    min_free_gb: float,
+    json_request_fn: Any,
+) -> bool:
+    """Ask ComfyUI /free to unload cached models when free CUDA VRAM drops below ``min_free_gb``."""
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            return False
+        free_gb = torch.cuda.mem_get_info("cuda")[0] / (1024 ** 3)
+    except Exception:
+        return False
+    if free_gb >= float(min_free_gb):
+        return False
+    try:
+        json_request_fn(
+            f"{base_url}/free",
+            payload={"unload_models": True, "free_memory": True},
+            timeout=6.0,
+        )
+        print(
+            f"[CanvasHub] 当前空闲显存 {free_gb:.1f} GB (< {float(min_free_gb):.0f} GB)，已触发 ComfyUI /free 释放空闲权重缓存以防超分 OOM",
+            flush=True,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def _fetch_comfy_node_inputs(
@@ -489,6 +773,258 @@ def patch_comfy_h3_triprism_prompt(api_prompt: Any) -> tuple[Any, bool]:
     return patched_prompt, changed
 
 
+def _build_spark_h3_node_spec(
+    spark_node_name: str,
+    model_ref: list[Any],
+    *,
+    steps: int,
+    mode: str = SPARK_H3_DEFAULT_MODE,
+    warmup_ratio: float = SPARK_H3_DEFAULT_WARMUP_RATIO,
+) -> dict[str, Any]:
+    """Build a ComfyUI MiniMaxH3SparkAttention* node spec."""
+    steps_int = max(1, min(100, int(steps or 8)))
+    ratio_f = max(0.0, min(1.0, float(warmup_ratio)))
+    return {
+        "class_type": str(spark_node_name).strip(),
+        "inputs": {
+            "model": list(model_ref),
+            "mode": str(mode or SPARK_H3_DEFAULT_MODE),
+            "steps": steps_int,
+            "warmup_mode": "warmup_ratio",
+            "warmup_ratio": ratio_f,
+            "warmup_steps": 4,
+            "topk_mode": "topk_ratio",
+            "topk_ratio": 0.2,
+            "topk_blocks": 228,
+            "dense_layers": 0,
+            "min_tokens": 12288,
+            "strict": False,
+            "dense_backend": "inherit",
+            "tail_granularity": "query",
+            "reblock_layout": "q_reuse_k",
+            "sparse_scope": "target-video",
+            "producer_chunk": 16384,
+            "chunk_path": "none",
+        },
+    }
+
+
+def patch_comfy_h3_spark_attention_prompt(
+    api_prompt: Any,
+    *,
+    spark_node_name: str,
+    steps: int | None = None,
+    mode: str = SPARK_H3_DEFAULT_MODE,
+    warmup_ratio: float = SPARK_H3_DEFAULT_WARMUP_RATIO,
+) -> tuple[Any, bool]:
+    """Inject Spark-H3 sparse attention right after MiniMaxH3SigmaShift when safe."""
+    if not isinstance(api_prompt, dict):
+        return api_prompt, False
+    clean_spark = str(spark_node_name or "").strip()
+    if not clean_spark:
+        return api_prompt, False
+
+    class_types = {
+        str(spec.get("class_type") or "")
+        for spec in api_prompt.values()
+        if isinstance(spec, dict)
+    }
+    if any(ct.startswith(SPARK_H3_NODE_PREFIX) for ct in class_types):
+        return api_prompt, False
+    if "BFSMiniMaxH3NativeTemporal" in class_types:
+        return api_prompt, False
+
+    node2 = api_prompt.get("2")
+    if isinstance(node2, dict) and node2.get("class_type") == "MiniMaxH3SigmaShift":
+        sigma_nid = "2"
+    else:
+        sigma_nid = next(
+            (
+                str(nid)
+                for nid, spec in api_prompt.items()
+                if isinstance(spec, dict) and spec.get("class_type") == "MiniMaxH3SigmaShift"
+            ),
+            None,
+        )
+    if not sigma_nid:
+        return api_prompt, False
+
+    resolved_steps = 0
+    for spec in api_prompt.values():
+        if isinstance(spec, dict) and spec.get("class_type") in {"BasicScheduler", "pi-Flow Scheduler"}:
+            raw_steps = (spec.get("inputs") or {}).get("steps")
+            try:
+                cand_steps = int(raw_steps)
+                if cand_steps > 0:
+                    resolved_steps = cand_steps
+                    break
+            except (TypeError, ValueError):
+                pass
+    if resolved_steps <= 0:
+        try:
+            cand_steps = int(steps or 0)
+            if cand_steps > 0:
+                resolved_steps = cand_steps
+        except (TypeError, ValueError):
+            resolved_steps = 0
+    if resolved_steps <= 0:
+        resolved_steps = 8
+
+    patched_prompt = {
+        k: ({**v, "inputs": dict(v.get("inputs") or {})} if isinstance(v, dict) else v)
+        for k, v in api_prompt.items()
+    }
+    cand = 41
+    while str(cand) in patched_prompt:
+        cand += 1
+    spark_nid = str(cand)
+
+    rewired_count = 0
+    for spec in patched_prompt.values():
+        if not isinstance(spec, dict):
+            continue
+        inputs = spec.get("inputs")
+        if not isinstance(inputs, dict):
+            continue
+        for inp_key, inp_val in list(inputs.items()):
+            if (
+                isinstance(inp_val, (list, tuple))
+                and len(inp_val) == 2
+                and str(inp_val[0]) == str(sigma_nid)
+                and isinstance(inp_val[1], int)
+                and not isinstance(inp_val[1], bool)
+                and inp_val[1] == 0
+            ):
+                inputs[inp_key] = [spark_nid, 0]
+                rewired_count += 1
+
+    if rewired_count == 0:
+        return api_prompt, False
+
+    patched_prompt[spark_nid] = _build_spark_h3_node_spec(
+        clean_spark,
+        [sigma_nid, 0],
+        steps=resolved_steps,
+        mode=mode,
+        warmup_ratio=warmup_ratio,
+    )
+    return patched_prompt, True
+
+
+def patch_comfy_h3_sulphur3_pih3_prompt(
+    api_prompt: Any,
+    *,
+    lora_name: str = PIH3_4STEP_LORA,
+    spark_node_name: str = "",
+    steps: int = 4,
+    shift_video: float = 12.0,
+    shift_audio: float = 3.0,
+) -> tuple[Any, bool]:
+    """Rewrite a Sulphur-3 ComfyUI graph to run pi-H3 1.5 4-step distillation + native VAE."""
+    if not isinstance(api_prompt, dict):
+        return api_prompt, False
+
+    patched_prompt = {
+        k: ({**v, "inputs": dict(v.get("inputs") or {})} if isinstance(v, dict) else v)
+        for k, v in api_prompt.items()
+    }
+
+    for stale_nid in ("7", "17", "18"):
+        stale_spec = patched_prompt.get(stale_nid)
+        if isinstance(stale_spec, dict) and stale_spec.get("class_type") in {
+            "CLIPTextEncode",
+            "LoadH3Corrector",
+            "ApplyH3Corrector",
+        }:
+            patched_prompt.pop(stale_nid, None)
+
+    for nid in list(patched_prompt.keys()):
+        spec = patched_prompt.get(nid)
+        if isinstance(spec, dict) and spec.get("class_type") in {"LoadH3Corrector", "ApplyH3Corrector"}:
+            patched_prompt.pop(nid, None)
+
+    def _alloc_id(start: int = 40) -> str:
+        cand = start
+        while str(cand) in patched_prompt:
+            cand += 1
+        return str(cand)
+
+    unet_nid = "1" if isinstance(patched_prompt.get("1"), dict) else next(
+        (nid for nid, spec in patched_prompt.items() if isinstance(spec, dict) and spec.get("class_type") == "UNETLoader"),
+        "1",
+    )
+    unet_spec = dict(patched_prompt.get(unet_nid) or {"class_type": "UNETLoader", "inputs": {}})
+    unet_inputs = dict(unet_spec.get("inputs") or {})
+    unet_inputs["unet_name"] = SULPHUR3_UNET
+    unet_inputs["weight_dtype"] = "default"
+    unet_spec["class_type"] = "UNETLoader"
+    unet_spec["inputs"] = unet_inputs
+    patched_prompt[unet_nid] = unet_spec
+
+    lora_nid = _alloc_id(40)
+    patched_prompt[lora_nid] = {
+        "class_type": "Load LakonLab Adapter",
+        "inputs": {
+            "model": [unet_nid, 0],
+            "adapter_name": str(lora_name or PIH3_4STEP_LORA),
+            "adapter_strength": 1.0,
+        },
+    }
+
+    sigma_nid = "2" if isinstance(patched_prompt.get("2"), dict) else _alloc_id(2)
+    patched_prompt[sigma_nid] = {
+        "class_type": "MiniMaxH3SigmaShift",
+        "inputs": {
+            "model": [lora_nid, 0],
+            "shift_video": float(shift_video),
+            "shift_audio": float(shift_audio),
+        },
+    }
+
+    steps_int = max(1, min(16, int(steps or 4)))
+    clean_spark = str(spark_node_name or "").strip()
+    if clean_spark:
+        spark_nid = _alloc_id(41)
+        patched_prompt[spark_nid] = _build_spark_h3_node_spec(
+            clean_spark,
+            [sigma_nid, 0],
+            steps=steps_int,
+            mode="speed",
+            warmup_ratio=0.0,
+        )
+        patched_ref: list[Any] = [spark_nid, 0]
+    else:
+        patched_ref = [sigma_nid, 0]
+
+    patched_prompt["9"] = {
+        "class_type": "pi-Flow Scheduler",
+        "inputs": {
+            "model": list(patched_ref),
+            "steps": steps_int,
+            "min_raw_t": 0.0,
+            "max_raw_t": 1.0,
+            "final_step_size_scale": 0.5,
+        },
+    }
+    sampler_nid = "10" if isinstance(patched_prompt.get("10"), dict) else "10"
+    patched_prompt[sampler_nid] = {
+        "class_type": "KSamplerSelect",
+        "inputs": {"sampler_name": "euler"},
+    }
+    cond_nid = "8" if isinstance(patched_prompt.get("8"), dict) else next(
+        (nid for nid, spec in patched_prompt.items() if isinstance(spec, dict) and spec.get("class_type") == "MiniMaxH3ImageToVideo"),
+        "8",
+    )
+    patched_prompt["12"] = {
+        "class_type": "BasicGuider",
+        "inputs": {
+            "model": list(patched_ref),
+            "conditioning": [cond_nid, 0],
+        },
+    }
+    return patched_prompt, True
+
+
 def format_download_speed(bytes_per_sec: float) -> str:
     """Format byte throughput as a compact human-readable rate."""
     rate = max(0.0, float(bytes_per_sec or 0.0))
@@ -525,8 +1061,69 @@ class _FallbackStripAuthRedirectHandler(urllib.request.HTTPRedirectHandler):
         return new_req
 
 
+def _parse_download_sources(repo_id: str, filename: str) -> list[tuple[str, str, bool]]:
+    """Parse ``repo_id`` into ordered ``(label, url, is_hf)`` download candidates."""
+    raw_repo = str(repo_id or "").strip()
+    raw_file = str(filename or "").lstrip("/")
+    if (
+        "|" not in raw_repo
+        and not raw_repo.startswith(("gdrive:", "gdrive_env:", "modelscope:", "http://", "https://"))
+    ):
+        return [("HuggingFace", f"https://huggingface.co/{raw_repo}/resolve/main/{raw_file}", True)]
+
+    quoted_file = "/".join(urllib.parse.quote(seg, safe="") for seg in raw_file.split("/") if seg)
+    sources: list[tuple[str, str, bool]] = []
+    for part in raw_repo.split("|"):
+        seg = part.strip()
+        if not seg:
+            continue
+        if seg.startswith("gdrive:"):
+            fid = seg[len("gdrive:"):].strip()
+            if fid:
+                q_id = urllib.parse.quote(fid, safe="")
+                sources.append(
+                    ("Google Drive", f"https://drive.usercontent.google.com/download?id={q_id}&export=download&confirm=t", False)
+                )
+        elif seg.startswith("gdrive_env:"):
+            env_name = seg[len("gdrive_env:"):].strip()
+            fid = str(os.environ.get(env_name) or "").strip() if env_name else ""
+            if fid:
+                q_id = urllib.parse.quote(fid, safe="")
+                sources.append(
+                    ("Google Drive", f"https://drive.usercontent.google.com/download?id={q_id}&export=download&confirm=t", False)
+                )
+        elif seg.startswith("modelscope:"):
+            ms_repo = seg[len("modelscope:"):].strip().strip("/")
+            if ms_repo:
+                sources.append(
+                    ("ModelScope", f"https://www.modelscope.cn/models/{ms_repo}/resolve/master/{quoted_file}", False)
+                )
+        elif seg.startswith(("https://", "http://")):
+            sources.append(("DirectURL", seg, False))
+        else:
+            sources.append(("HuggingFace", f"https://huggingface.co/{seg}/resolve/main/{raw_file}", True))
+    return sources
+
+
+def _validate_downloaded_safetensors(path: str) -> None:
+    """Validate non-empty payload and basic safetensors JSON header for downloaded weights."""
+    size = os.path.getsize(path) if os.path.isfile(path) else 0
+    if size <= 0:
+        raise RuntimeError("下载文件为空 (0 bytes)")
+    if str(path).lower().endswith(".safetensors"):
+        if size < 16:
+            raise RuntimeError(f"safetensors 文件过小或损坏 ({size} bytes)")
+        with open(path, "rb") as sf:
+            head = sf.read(9)
+        if len(head) < 9:
+            raise RuntimeError("safetensors 文件头不完整")
+        header_len = struct.unpack("<Q", head[:8])[0]
+        if header_len < 2 or header_len >= size or header_len > 100 * 1024 * 1024 or head[8:9] != b"{":
+            raise RuntimeError(f"safetensors 文件头校验失败（可能收到网页响应或文件损坏，size={size}）")
+
+
 def _build_live_speed_hf_downloader(app_globals: dict[str, Any], orig_fast_dl: Any) -> Any:
-    """Wrap fast_parallel_hf_download to publish live MB/s & ETA into Colab status state."""
+    """Wrap fast_parallel_hf_download to publish live MB/s & ETA and support Drive/ModelScope sources."""
 
     def _wrapped_fast_parallel_hf_download(
         repo_id: str,
@@ -581,24 +1178,225 @@ def _build_live_speed_hf_downloader(app_globals: dict[str, Any], orig_fast_dl: A
         if not isinstance(redirect_cls, type) or not issubclass(redirect_cls, urllib.request.HTTPRedirectHandler):
             redirect_cls = _FallbackStripAuthRedirectHandler
 
-        url = f"https://huggingface.co/{repo_id}/resolve/main/{filename}"
         opener = urllib.request.build_opener(redirect_cls())
-        headers = {"User-Agent": "EasyColab/2.0"}
         token = (hf_token or os.environ.get("HF_TOKEN") or "").strip()
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
+        sources = _parse_download_sources(repo_id, filename)
+        if not sources:
+            raise RuntimeError(f"未解析到可用的下载地址: repo_id={repo_id}, filename={filename}")
 
-        try:
-            probe_req = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-0"})
-            with opener.open(probe_req, timeout=20) as resp:
-                cdn_url = resp.geturl()
-                content_range = resp.headers.get("Content-Range", "")
-                if "/" in content_range:
-                    total_size = int(content_range.split("/")[-1])
+        is_single_pure_hf = len(sources) == 1 and sources[0][2]
+
+        def _download_from_source(source_label: str, url: str, is_hf: bool) -> str:
+            base_headers = {"User-Agent": "EasyColab/2.0"}
+            probe_headers = {**base_headers, "Range": "bytes=0-0"}
+            if is_hf and token:
+                probe_headers["Authorization"] = f"Bearer {token}"
+
+            start_ts = time.monotonic()
+            last_print_ts = [0.0]
+            last_touch_ts = [start_ts]
+            speed_window: deque[tuple[float, int]] = deque([(start_ts, 0)])
+            dl_lock = threading.Lock()
+            downloaded_bytes = 0
+
+            def _emit_progress(total_size: int, *, force: bool = False) -> None:
+                now = time.monotonic()
+                while speed_window and (now - speed_window[0][0]) > 2.5:
+                    speed_window.popleft()
+                speed_window.append((now, downloaded_bytes))
+                should_emit = force or (now - last_print_ts[0]) >= 0.35 or (
+                    total_size > 0 and downloaded_bytes >= total_size
+                )
+                if not should_emit:
+                    return
+                last_print_ts[0] = now
+                elapsed = max(0.001, now - start_ts)
+                if len(speed_window) >= 2 and (now - speed_window[0][0]) >= 0.4:
+                    win_dt = now - speed_window[0][0]
+                    win_db = downloaded_bytes - speed_window[0][1]
+                    bps = win_db / max(0.001, win_dt)
                 else:
-                    total_size = int(resp.headers.get("Content-Length", 0))
+                    bps = downloaded_bytes / elapsed
+                speed_mbs = bps / (1024 ** 2)
+                speed_txt = format_download_speed(bps)
+                cur_gb = downloaded_bytes / (1024 ** 3)
+                if total_size > 0:
+                    file_pct = min(100, int(downloaded_bytes * 100 / total_size))
+                    tot_gb = total_size / (1024 ** 3)
+                    rem_bytes = max(0, total_size - downloaded_bytes)
+                    eta_s = int(rem_bytes / max(1.0, bps)) if (rem_bytes > 0 and bps > 0) else 0
+                    eta_txt = format_download_eta(eta_s) if rem_bytes > 0 else ""
+                    eta_part = f" · 剩余 {eta_txt}" if eta_txt else ""
+                    live_msg = (
+                        f"{prefix}正在下载 {base_name} "
+                        f"({cur_gb:.2f}/{tot_gb:.2f} GB · {file_pct}% · {speed_txt}{eta_part})"
+                    )
+                    overall_prog = round(
+                        min(0.98, max(base_prog, base_prog + file_span * (downloaded_bytes / float(total_size)))),
+                        3,
+                    )
+                else:
+                    file_pct = 0
+                    tot_gb = cur_gb
+                    eta_s = 0
+                    cur_mb = downloaded_bytes / (1024 ** 2)
+                    live_msg = f"{prefix}正在下载 {base_name} ({cur_mb:.1f} MB · {speed_txt})"
+                    overall_prog = round(min(0.95, base_prog + file_span * 0.5), 3)
 
-            if total_size < _FAST_PARALLEL_MIN_BYTES:
+                if isinstance(comfy_state, dict) and comfy_state.get("is_downloading_weight"):
+                    comfy_state["progress"] = overall_prog
+                    comfy_state["status_message"] = live_msg
+                if isinstance(dl_state, dict) and dl_state.get("is_downloading"):
+                    dl_state["progress"] = overall_prog
+                    dl_state["message"] = live_msg
+                try:
+                    sys.stdout.write(
+                        f"\r{filename}: {file_pct}%|{'█' * (file_pct // 10):<10}| "
+                        f"{cur_gb:.2f}G/{tot_gb:.2f}G [{int(elapsed):02d}s<{eta_s:02d}s, {speed_mbs:.1f}MB/s]\n"
+                    )
+                    sys.stdout.flush()
+                except Exception:
+                    pass
+                if callable(touch_fn) and (now - last_touch_ts[0]) >= 10.0:
+                    last_touch_ts[0] = now
+                    try:
+                        touch_fn()
+                    except Exception:
+                        pass
+
+            def _stream_into_part(stream_resp: Any, total_size: int) -> None:
+                nonlocal downloaded_bytes
+                with open(temp_path, "wb") as wf:
+                    while True:
+                        buf = stream_resp.read(4 * 1024 * 1024)
+                        if not buf:
+                            break
+                        wf.write(buf)
+                        with dl_lock:
+                            downloaded_bytes += len(buf)
+                            _emit_progress(total_size)
+                with dl_lock:
+                    _emit_progress(total_size, force=True)
+
+            probe_req = urllib.request.Request(url, headers=probe_headers)
+            already_streamed = False
+            cdn_url = url
+            total_size = 0
+            supports_range = False
+
+            with opener.open(probe_req, timeout=25) as resp:
+                cdn_url = resp.geturl()
+                ctype = str(resp.headers.get("Content-Type") or "").lower()
+                if not is_single_pure_hf and ("text/html" in ctype or "application/xhtml" in ctype):
+                    raise RuntimeError(f"{source_label} 返回了网页响应 ({ctype})，可能受配额或访问限制")
+                content_range = str(resp.headers.get("Content-Range") or "")
+                raw_status = getattr(resp, "status", None)
+                has_content_range = "/" in content_range
+                status_code = int(raw_status) if raw_status is not None else (206 if has_content_range else 200)
+
+                if has_content_range:
+                    tail = content_range.split("/")[-1].strip()
+                    if tail.isdigit():
+                        total_size = int(tail)
+                if status_code == 206 and total_size > 0:
+                    supports_range = True
+                else:
+                    try:
+                        total_size = int(resp.headers.get("Content-Length") or 0)
+                    except (TypeError, ValueError):
+                        total_size = 0
+
+                if not is_single_pure_hf and status_code == 200:
+                    _stream_into_part(resp, total_size)
+                    already_streamed = True
+
+            if not already_streamed:
+                if is_single_pure_hf and total_size < _FAST_PARALLEL_MIN_BYTES:
+                    if callable(orig_fast_dl):
+                        return orig_fast_dl(
+                            repo_id=repo_id,
+                            filename=filename,
+                            dest_dir=dest_dir,
+                            hf_token=hf_token,
+                            num_connections=num_connections,
+                        )
+                    from huggingface_hub import hf_hub_download  # type: ignore
+
+                    return hf_hub_download(repo_id=repo_id, filename=filename, local_dir=dest_dir, token=token or None)
+
+                worker_count = max(1, int(num_connections or 8))
+                if supports_range and total_size >= _FAST_PARALLEL_MIN_BYTES and worker_count > 1:
+                    with open(temp_path, "wb") as f:
+                        f.truncate(total_size)
+
+                    part_size = (total_size + worker_count - 1) // worker_count
+                    ranges = [
+                        (i * part_size, min((i + 1) * part_size - 1, total_size - 1))
+                        for i in range(worker_count)
+                        if i * part_size < total_size
+                    ]
+
+                    def _download_chunk(byte_range: tuple[int, int]) -> None:
+                        nonlocal downloaded_bytes
+                        start_b, end_b = byte_range
+                        chunk_req = urllib.request.Request(
+                            cdn_url,
+                            headers={**base_headers, "Range": f"bytes={start_b}-{end_b}"},
+                        )
+                        with urllib.request.urlopen(chunk_req, timeout=60) as r, open(temp_path, "r+b") as wf:
+                            wf.seek(start_b)
+                            while True:
+                                buf = r.read(4 * 1024 * 1024)
+                                if not buf:
+                                    break
+                                wf.write(buf)
+                                with dl_lock:
+                                    downloaded_bytes += len(buf)
+                                    _emit_progress(total_size)
+
+                    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+                        futures = [pool.submit(_download_chunk, r) for r in ranges]
+                        for fut in as_completed(futures):
+                            fut.result()
+                else:
+                    get_req = urllib.request.Request(cdn_url, headers=base_headers)
+                    with urllib.request.urlopen(get_req, timeout=60) as r:
+                        dl_ctype = str(r.headers.get("Content-Type") or "").lower()
+                        if not is_single_pure_hf and ("text/html" in dl_ctype or "application/xhtml" in dl_ctype):
+                            raise RuntimeError(f"{source_label} 返回了网页响应 ({dl_ctype})")
+                        _stream_into_part(r, total_size)
+
+            if not is_single_pure_hf:
+                actual_size = os.path.getsize(temp_path) if os.path.isfile(temp_path) else 0
+                if total_size > 0 and actual_size != total_size:
+                    raise RuntimeError(f"{source_label} 下载大小不完整 ({actual_size} != {total_size})")
+                _validate_downloaded_safetensors(temp_path)
+
+            os.replace(temp_path, dest_path)
+            if not is_single_pure_hf:
+                actual_mb = os.path.getsize(dest_path) / (1024 ** 2)
+                print(f"[CanvasHub] 已从 {source_label} 下载 {base_name} ({actual_mb:.1f} MB)", flush=True)
+            return dest_path
+
+        if is_single_pure_hf:
+            try:
+                return _download_from_source(*sources[0])
+            except Exception as exc:
+                err_str = str(exc)
+                if "401" in err_str or "403" in err_str:
+                    if not token:
+                        raise RuntimeError(
+                            f"下载受限仓库 {repo_id} 需要鉴权 (HTTP 401/403)：请先填写 HuggingFace Token (hf_...) 后重新下载。"
+                        ) from exc
+                    raise RuntimeError(
+                        f"下载受限仓库 {repo_id} 被拒绝 (HTTP 403 Gated Repo)：请先用浏览器打开 https://huggingface.co/{repo_id} 点击 Agree 同意协议后再试。"
+                    ) from exc
+                if os.path.exists(temp_path):
+                    try:
+                        os.remove(temp_path)
+                    except OSError:
+                        pass
+                print(f"ℹ️ 实时测速下载回退至原下载通道 ({exc})...", flush=True)
                 if callable(orig_fast_dl):
                     return orig_fast_dl(
                         repo_id=repo_id,
@@ -607,129 +1405,314 @@ def _build_live_speed_hf_downloader(app_globals: dict[str, Any], orig_fast_dl: A
                         hf_token=hf_token,
                         num_connections=num_connections,
                     )
-                from huggingface_hub import hf_hub_download  # type: ignore
+                raise
 
-                return hf_hub_download(repo_id=repo_id, filename=filename, local_dir=dest_dir, token=token or None)
-
-            with open(temp_path, "wb") as f:
-                f.truncate(total_size)
-
-            downloaded_bytes = 0
-            dl_lock = threading.Lock()
-            start_ts = time.monotonic()
-            last_print_ts = [0.0]
-            last_touch_ts = [start_ts]
-            speed_window: deque[tuple[float, int]] = deque([(start_ts, 0)])
-
-            worker_count = max(1, int(num_connections or 8))
-            part_size = (total_size + worker_count - 1) // worker_count
-            ranges = [
-                (i * part_size, min((i + 1) * part_size - 1, total_size - 1))
-                for i in range(worker_count)
-                if i * part_size < total_size
-            ]
-
-            def _download_chunk(byte_range: tuple[int, int]) -> None:
-                nonlocal downloaded_bytes
-                start_b, end_b = byte_range
-                chunk_req = urllib.request.Request(
-                    cdn_url,
-                    headers={"User-Agent": "EasyColab/2.0", "Range": f"bytes={start_b}-{end_b}"},
-                )
-                with urllib.request.urlopen(chunk_req, timeout=60) as r, open(temp_path, "r+b") as wf:
-                    wf.seek(start_b)
-                    while True:
-                        buf = r.read(4 * 1024 * 1024)
-                        if not buf:
-                            break
-                        wf.write(buf)
-                        now = time.monotonic()
-                        with dl_lock:
-                            downloaded_bytes += len(buf)
-                            while speed_window and (now - speed_window[0][0]) > 2.5:
-                                speed_window.popleft()
-                            speed_window.append((now, downloaded_bytes))
-                            should_emit = (now - last_print_ts[0]) >= 0.35 or downloaded_bytes >= total_size
-                            if should_emit:
-                                last_print_ts[0] = now
-                                elapsed = max(0.001, now - start_ts)
-                                if len(speed_window) >= 2 and (now - speed_window[0][0]) >= 0.4:
-                                    win_dt = now - speed_window[0][0]
-                                    win_db = downloaded_bytes - speed_window[0][1]
-                                    bps = win_db / max(0.001, win_dt)
-                                else:
-                                    bps = downloaded_bytes / elapsed
-                                speed_mbs = bps / (1024 ** 2)
-                                speed_txt = format_download_speed(bps)
-                                file_pct = min(100, int(downloaded_bytes * 100 / total_size))
-                                cur_gb = downloaded_bytes / (1024 ** 3)
-                                tot_gb = total_size / (1024 ** 3)
-                                rem_bytes = max(0, total_size - downloaded_bytes)
-                                eta_s = int(rem_bytes / max(1.0, bps)) if (rem_bytes > 0 and bps > 0) else 0
-                                eta_txt = format_download_eta(eta_s) if rem_bytes > 0 else ""
-                                eta_part = f" · 剩余 {eta_txt}" if eta_txt else ""
-                                live_msg = f"{prefix}正在下载 {base_name} ({cur_gb:.2f}/{tot_gb:.2f} GB · {file_pct}% · {speed_txt}{eta_part})"
-                                overall_prog = round(
-                                    min(0.98, max(base_prog, base_prog + file_span * (downloaded_bytes / float(total_size)))),
-                                    3,
-                                )
-                                if isinstance(comfy_state, dict) and comfy_state.get("is_downloading_weight"):
-                                    comfy_state["progress"] = overall_prog
-                                    comfy_state["status_message"] = live_msg
-                                if isinstance(dl_state, dict) and dl_state.get("is_downloading"):
-                                    dl_state["progress"] = overall_prog
-                                    dl_state["message"] = live_msg
-                                try:
-                                    sys.stdout.write(
-                                        f"\r{filename}: {file_pct}%|{'█' * (file_pct // 10):<10}| "
-                                        f"{cur_gb:.2f}G/{tot_gb:.2f}G [{int(elapsed):02d}s<{eta_s:02d}s, {speed_mbs:.1f}MB/s]\n"
-                                    )
-                                    sys.stdout.flush()
-                                except Exception:
-                                    pass
-                                if callable(touch_fn) and (now - last_touch_ts[0]) >= 10.0:
-                                    last_touch_ts[0] = now
-                                    try:
-                                        touch_fn()
-                                    except Exception:
-                                        pass
-
-            with ThreadPoolExecutor(max_workers=worker_count) as pool:
-                futures = [pool.submit(_download_chunk, r) for r in ranges]
-                for fut in as_completed(futures):
-                    fut.result()
-
-            os.replace(temp_path, dest_path)
-            return dest_path
-
-        except Exception as exc:
-            err_str = str(exc)
-            if "401" in err_str or "403" in err_str:
-                if not token:
-                    raise RuntimeError(
-                        f"下载受限仓库 {repo_id} 需要鉴权 (HTTP 401/403)：请先填写 HuggingFace Token (hf_...) 后重新下载。"
-                    ) from exc
-                raise RuntimeError(
-                    f"下载受限仓库 {repo_id} 被拒绝 (HTTP 403 Gated Repo)：请先用浏览器打开 https://huggingface.co/{repo_id} 点击 Agree 同意协议后再试。"
-                ) from exc
-            if os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except OSError:
-                    pass
-            print(f"ℹ️ 实时测速下载回退至原下载通道 ({exc})...", flush=True)
-            if callable(orig_fast_dl):
-                return orig_fast_dl(
-                    repo_id=repo_id,
-                    filename=filename,
-                    dest_dir=dest_dir,
-                    hf_token=hf_token,
-                    num_connections=num_connections,
-                )
-            raise
+        source_errors: list[str] = []
+        for src_label, src_url, src_is_hf in sources:
+            try:
+                return _download_from_source(src_label, src_url, src_is_hf)
+            except Exception as exc:
+                if os.path.exists(temp_path):
+                    try:
+                        os.remove(temp_path)
+                    except OSError:
+                        pass
+                source_errors.append(f"{src_label}: {exc}")
+                print(f"⚠️ {src_label} 下载 {base_name} 失败 ({exc})，尝试备用下载源...", flush=True)
+        raise RuntimeError(f"所有下载源均失败 ({base_name}): " + " | ".join(source_errors))
 
     _wrapped_fast_parallel_hf_download._canvashub_live_speed_wrapped = True  # type: ignore[attr-defined]
     return _wrapped_fast_parallel_hf_download
+
+
+def _is_comfy_model_id(model_id: Any, catalog: Any) -> bool:
+    """Return True when ``model_id`` executes inside the shared ComfyUI process."""
+    mid = str(model_id or "").strip()
+    if not mid:
+        return False
+    if mid in {
+        "minimax_h3_image",
+        TRIPRISM_MODEL_ID,
+        SULPHUR3_PIH3_MODEL_ID,
+        KANDINSKY_IMAGE_SR_MODEL_ID,
+        KANDINSKY_VIDEO_SR_MODEL_ID,
+        RECAVSR_MODEL_ID,
+    }:
+        return True
+    spec = catalog.get(mid) if isinstance(catalog, dict) else None
+    if not isinstance(spec, dict):
+        return False
+    if spec.get("comfy_pack_id"):
+        return True
+    return str(spec.get("pipeline_arch") or "").startswith("comfy_")
+
+
+def _is_comfy_runtime_entry(model_id: Any, entry: Any, catalog: Any) -> bool:
+    """Return True when a ``LOADED_RUNTIMES`` entry belongs to the ComfyUI backend."""
+    if isinstance(entry, dict):
+        pipe = entry.get("pipeline")
+        if isinstance(pipe, dict) and pipe.get("backend") == "comfy_h3":
+            return True
+    return _is_comfy_model_id(model_id, catalog)
+
+
+def parse_upscale_options(req_obj: Any) -> dict[str, Any]:
+    """Extract normalized upscaler parameters from ``GenerateVideoRequest``."""
+    raw_opts: dict[str, Any] = {}
+    raw_prompt = str(getattr(req_obj, "soundscape_prompt", "") or "").strip()
+    if raw_prompt.startswith(UPSCALE_OPTS_PREFIX):
+        try:
+            decoded = json.loads(raw_prompt[len(UPSCALE_OPTS_PREFIX):].strip())
+            if isinstance(decoded, dict):
+                raw_opts = decoded
+        except Exception:
+            raw_opts = {}
+
+    scale_val = raw_opts.get("scale")
+    if scale_val is None or str(scale_val).strip() == "":
+        num_scale = getattr(req_obj, "recavsr_scale", None)
+        if num_scale is not None:
+            try:
+                f_scale = float(num_scale)
+                scale_val = "2.25x" if abs(f_scale - 2.25) < 0.01 else (
+                    f"{int(round(f_scale))}x" if abs(f_scale - round(f_scale)) < 0.01 else f"{round(f_scale, 2)}x"
+                )
+            except (TypeError, ValueError):
+                scale_val = "2x"
+        else:
+            scale_val = "2x"
+
+    raw_prec = str(raw_opts.get("precision") or "").strip().lower()
+    raw_tr = str(getattr(req_obj, "recavsr_transformer", "") or "").strip().lower()
+    precision = "int8" if (raw_prec == "int8" or "int8" in raw_tr) else "bf16"
+
+    try:
+        creativity = max(0, min(8, int(raw_opts.get("creativity", 4))))
+    except (TypeError, ValueError):
+        creativity = 4
+    try:
+        tile_batch_size = max(1, min(8, int(raw_opts.get("tile_batch_size", 1))))
+    except (TypeError, ValueError):
+        tile_batch_size = 1
+
+    raw_kernels = str(raw_opts.get("kernels") or getattr(req_obj, "recavsr_kernels", "fast") or "fast").strip().lower()
+    kernels = raw_kernels if raw_kernels in {"fast", "exact"} else "fast"
+
+    raw_stitch = str(raw_opts.get("stitch") or "pixels").strip().lower()
+    stitch = raw_stitch if raw_stitch in {"pixels", "latent"} else "pixels"
+
+    try:
+        window_frames = max(41, min(361, int(raw_opts.get("window_frames", 121))))
+    except (TypeError, ValueError):
+        window_frames = 121
+
+    try:
+        overlap = max(0.05, min(0.5, float(raw_opts.get("overlap", 0.2))))
+    except (TypeError, ValueError):
+        overlap = 0.2
+
+    try:
+        fps = max(12, min(60, int(raw_opts.get("fps", getattr(req_obj, "fps", 24) or 24))))
+    except (TypeError, ValueError):
+        fps = 24
+
+    raw_enc = str(raw_opts.get("encoder") or getattr(req_obj, "recavsr_encoder", "auto") or "auto").strip().lower()
+    encoder = raw_enc if raw_enc in {"auto", "hevc nvenc", "h264 nvenc", "h264"} else "auto"
+
+    raw_cf = str(raw_opts.get("color_fix") or getattr(req_obj, "recavsr_color_fix", "none") or "none").strip().lower()
+    color_fix = raw_cf if raw_cf in {"none", "adain", "wavelet"} else "none"
+
+    return {
+        "scale": str(scale_val).strip().lower() or "2x",
+        "precision": precision,
+        "creativity": creativity,
+        "tile_batch_size": tile_batch_size,
+        "kernels": kernels,
+        "stitch": stitch,
+        "window_frames": window_frames,
+        "overlap": round(overlap, 2),
+        "fps": fps,
+        "encoder": encoder,
+        "color_fix": color_fix,
+    }
+
+
+def _resolve_comfy_combo_choice(
+    node_inputs: dict[str, Any] | None,
+    field_name: str,
+    preferred_basename: str,
+) -> str:
+    """Resolve ComfyUI combo entry matching ``preferred_basename`` across subfolder layouts."""
+    if isinstance(node_inputs, dict):
+        spec = node_inputs.get(field_name)
+        options: list[Any] = []
+        if isinstance(spec, (list, tuple)) and spec:
+            if isinstance(spec[0], (list, tuple)):
+                options = list(spec[0])
+            elif len(spec) > 1 and isinstance(spec[1], dict) and isinstance(spec[1].get("options"), (list, tuple)):
+                options = list(spec[1]["options"])
+        for opt in options:
+            opt_str = str(opt or "").strip()
+            if opt_str and os.path.basename(opt_str.replace("\\", "/")) == preferred_basename:
+                return opt_str
+    return preferred_basename
+
+
+def build_kandinsky_image_sr_prompt(
+    *,
+    input_image_filename: str,
+    model_name: str = KANDINSKY_IMAGE_SR_BF16,
+    vae_name: str = FLUX1_VAE_FILENAME,
+    scale: str = "2x",
+    creativity: int = 4,
+    tile_batch_size: int = 1,
+    kernels: str = "fast",
+    save_prefix: str = "image/kandinsky_image_sr",
+) -> dict[str, Any]:
+    """Build ComfyUI API graph for Kandinsky ImageSR 2.0 (x2 or x4)."""
+    clean_img = str(input_image_filename or "").strip()
+    if not clean_img:
+        raise RuntimeError("图像超分模式下请先上传待超分的原图 (<Picture 1>)")
+    norm_scale = str(scale or "2x").strip().lower()
+    if norm_scale not in {"2x", "4x"}:
+        norm_scale = "4x" if "4" in norm_scale else "2x"
+    try:
+        creativity_int = max(0, min(8, int(creativity)))
+    except (TypeError, ValueError):
+        creativity_int = 4
+    try:
+        tile_int = max(1, min(8, int(tile_batch_size)))
+    except (TypeError, ValueError):
+        tile_int = 1
+    norm_kernels = str(kernels or "fast").strip().lower()
+    if norm_kernels not in {"fast", "exact"}:
+        norm_kernels = "fast"
+
+    return {
+        "1": {
+            "class_type": "LoadImage",
+            "inputs": {"image": clean_img},
+        },
+        "2": {
+            "class_type": "KandinskyImageSRLoader",
+            "inputs": {"model": str(model_name or KANDINSKY_IMAGE_SR_BF16)},
+        },
+        "3": {
+            "class_type": "VAELoader",
+            "inputs": {"vae_name": str(vae_name or FLUX1_VAE_FILENAME)},
+        },
+        "4": {
+            "class_type": "KandinskyImageSRUpscale",
+            "inputs": {
+                "model": ["2", 0],
+                "vae": ["3", 0],
+                "image": ["1", 0],
+                "scale": norm_scale,
+                "creativity": creativity_int,
+                "tile_batch_size": tile_int,
+                "kernels": norm_kernels,
+            },
+        },
+        "5": {
+            "class_type": "SaveImage",
+            "inputs": {
+                "filename_prefix": str(save_prefix or "image/kandinsky_image_sr"),
+                "images": ["4", 0],
+            },
+        },
+    }
+
+
+def build_kandinsky_video_sr_prompt(
+    *,
+    input_video_filename: str,
+    dit_name: str = KANDINSKY_VSR_BF16,
+    kvae_name: str = KANDINSKY_KVAE_BF16,
+    upscaler_x2_name: str = KANDINSKY_LU_X2_BF16,
+    upscaler_x4_name: str = KANDINSKY_LU_X4_BF16,
+    scale: str = "2x",
+    seed: int = 42,
+    overlap: float = 0.2,
+    encoder: str = "auto",
+    fps: int = 24,
+    kernels: str = "fast",
+    window_frames: int = 121,
+    stitch: str = "pixels",
+    save_prefix: str = "video/kandinsky_video_sr",
+) -> dict[str, Any]:
+    """Build ComfyUI API graph for Kandinsky 6.0 Video SR 2.0 (x2, x2.25, or x4)."""
+    clean_vid = str(input_video_filename or "").strip()
+    if not clean_vid:
+        raise RuntimeError("视频超分模式下请先上传待超分的原视频 (<Video 1>)")
+    norm_scale = str(scale or "2x").strip().lower()
+    if norm_scale not in {"2x", "2.25x", "4x"}:
+        norm_scale = "2x"
+    norm_kernels = str(kernels or "fast").strip().lower()
+    if norm_kernels not in {"fast", "exact"}:
+        norm_kernels = "fast"
+    norm_stitch = str(stitch or "pixels").strip().lower()
+    if norm_stitch not in {"pixels", "latent"}:
+        norm_stitch = "pixels"
+    norm_encoder = str(encoder or "auto").strip().lower()
+    if norm_encoder not in {"auto", "hevc nvenc", "h264 nvenc", "h264"}:
+        norm_encoder = "auto"
+    try:
+        window_int = max(41, min(361, int(window_frames)))
+    except (TypeError, ValueError):
+        window_int = 121
+    try:
+        overlap_f = round(max(0.05, min(0.5, float(overlap))), 2)
+    except (TypeError, ValueError):
+        overlap_f = 0.2
+    try:
+        fps_int = max(12, min(60, int(fps)))
+    except (TypeError, ValueError):
+        fps_int = 24
+    try:
+        seed_int = abs(int(seed)) % (2**32 - 1)
+    except (TypeError, ValueError):
+        seed_int = 42
+
+    return {
+        "1": {
+            "class_type": "LoadVideo",
+            "inputs": {"file": clean_vid},
+        },
+        "2": {
+            "class_type": "KandinskyVideoSRLoader",
+            "inputs": {
+                "dit": str(dit_name or KANDINSKY_VSR_BF16),
+                "kvae": str(kvae_name or KANDINSKY_KVAE_BF16),
+                "upscaler_x2": str(upscaler_x2_name or KANDINSKY_LU_X2_BF16),
+                "upscaler_x4": str(upscaler_x4_name or KANDINSKY_LU_X4_BF16),
+                "second_gpu": "none",
+            },
+        },
+        "3": {
+            "class_type": "KandinskyVideoSRUpscale",
+            "inputs": {
+                "models": ["2", 0],
+                "video": ["1", 0],
+                "scale": norm_scale,
+                "seed": seed_int,
+                "overlap": overlap_f,
+                "encoder": norm_encoder,
+                "fps": fps_int,
+                "kernels": norm_kernels,
+                "window_frames": window_int,
+                "stitch": norm_stitch,
+            },
+        },
+        "4": {
+            "class_type": "SaveVideo",
+            "inputs": {
+                "video": ["3", 0],
+                "filename_prefix": str(save_prefix or "video/kandinsky_video_sr"),
+                "format": "auto",
+                "codec": "auto",
+            },
+        },
+    }
 
 
 def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
@@ -752,7 +1735,7 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         "badge": "ComfyUI 原生 · 全驻显存 ~53GB",
         "scenario": (
             "Pruned BF16 图像主干 (37.47GB) + Heretic 无审核 Qwen3-VL-32B NVFP4 编码器 (14.61GB 共享) "
-            "+ FP16 VAE (1.09GB)"
+            "+ FP16 VAE (1.09GB) + KOOK 尘星写实 LoRA (0.30GB)"
         ),
         "approx_size_gb": H3_IMAGE_APPROX_GB,
         "workflows": [],
@@ -764,16 +1747,59 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         "title": "TriPRISM (H3 三融合 · BF16 · 8 步)",
         "badge": "无内容限制 · 三融合 BF16 8步",
         "scenario": (
-            "Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 主干 (37.54GB) + DMAD/PDMD/Realism"
+            "Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 主干 (37.54GB) + DMAD/PDMD/Realism + Spark-H3 稀疏加速"
         ),
         "approx_size_gb": TRIPRISM_APPROX_GB,
         "workflows": [],
         "models": list(TRIPRISM_PACK_MODELS),
         "custom_nodes": [],
     }
-    packs[:] = [p for p in packs if isinstance(p, dict) and p.get("id") not in ("minimax_h3_image", TRIPRISM_MODEL_ID)]
+    sulphur3_pih3_pack_entry = {
+        "id": SULPHUR3_PIH3_MODEL_ID,
+        "title": "Sulphur-3 · pi-H3 1.5 (无限制 · 4 步极速)",
+        "badge": "无内容限制 · 4步蒸馏 + 原生VAE",
+        "scenario": (
+            "Sulphur-3 满血 BF16 主干 (37.5GB) + pi-H3 1.5 纯蒸馏 4 步 LoRA (503MB) "
+            "+ 原生视频 VAE + Spark-H3 稀疏加速"
+        ),
+        "approx_size_gb": SULPHUR3_PIH3_APPROX_GB,
+        "workflows": [],
+        "models": list(SULPHUR3_PIH3_PACK_MODELS),
+        "custom_nodes": [dict(PIFLOW_NODE_SPEC)],
+    }
+    ksr_image_pack_entry = {
+        "id": KANDINSKY_IMAGE_SR_MODEL_ID,
+        "title": "Kandinsky ImageSR 2.0 · 图像超分 (2×/4×)",
+        "badge": "1步超分 · BF16 / INT8 ConvRot",
+        "scenario": "Kandinsky ImageSR 2.0 BF16 + INT8 ConvRot + FLUX.1 AE VAE，共驻显存支持 2×/4× 图像超清重建",
+        "approx_size_gb": KANDINSKY_IMAGE_SR_APPROX_GB,
+        "workflows": [],
+        "models": list(KANDINSKY_IMAGE_SR_PACK_MODELS),
+        "custom_nodes": [dict(KANDINSKY_SR_NODE_SPEC)],
+    }
+    ksr_video_pack_entry = {
+        "id": KANDINSKY_VIDEO_SR_MODEL_ID,
+        "title": "Kandinsky 6.0 VSR 2.0 · 视频精修超分 (2×/2.25×/4×)",
+        "badge": "2步蒸馏 · BF16 / INT8 ConvRot",
+        "scenario": "Kandinsky 6.0 VSR 2.0 DiT + KVAE 3D + x2/x4 潜空间放大器，高精视频纹理增强与音画保留",
+        "approx_size_gb": KANDINSKY_VIDEO_SR_APPROX_GB,
+        "workflows": [],
+        "models": list(KANDINSKY_VIDEO_SR_PACK_MODELS),
+        "custom_nodes": [dict(KANDINSKY_SR_NODE_SPEC)],
+    }
+    managed_pack_ids = {
+        "minimax_h3_image",
+        TRIPRISM_MODEL_ID,
+        SULPHUR3_PIH3_MODEL_ID,
+        KANDINSKY_IMAGE_SR_MODEL_ID,
+        KANDINSKY_VIDEO_SR_MODEL_ID,
+    }
+    packs[:] = [p for p in packs if isinstance(p, dict) and p.get("id") not in managed_pack_ids]
     packs.append(pack_entry)
     packs.append(triprism_pack_entry)
+    packs.append(sulphur3_pih3_pack_entry)
+    packs.append(ksr_image_pack_entry)
+    packs.append(ksr_video_pack_entry)
 
     catalog["minimax_h3_image"] = {
         "id": "minimax_h3_image",
@@ -784,7 +1810,7 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         "comfy_pack_id": "minimax_h3_image",
         "category": (
             "ComfyUI 原生 · Pruned BF16 (37.47GB) + Heretic 无审核 NVFP4 (14.61GB 共享) "
-            "+ FP16 VAE · ~53GB 全驻显存零卸载"
+            "+ FP16 VAE + 默认 KOOK 尘星写实 LoRA · ~53.5GB 全驻显存零卸载"
         ),
         "approx_size_gb": H3_IMAGE_APPROX_GB,
         "files": list(H3_IMAGE_CATALOG_FILES),
@@ -798,20 +1824,69 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         "comfy_pack_id": TRIPRISM_MODEL_ID,
         "category": (
             "ComfyUI 原生 · Sulphur-3 + 10Eros-Max + SingularityV2 三融合 BF16 (37.54GB) "
-            "+ DMAD/PDMD/Realism · 8 步极速无限制音视频"
+            "+ DMAD/PDMD/Realism + Spark-H3 稀疏加速 · 8 步极速无限制音视频"
         ),
         "approx_size_gb": TRIPRISM_APPROX_GB,
         "files": list(TRIPRISM_CATALOG_FILES),
+    }
+    catalog[SULPHUR3_PIH3_MODEL_ID] = {
+        "id": SULPHUR3_PIH3_MODEL_ID,
+        "name": "Sulphur-3 · pi-H3 1.5 (无限制 · 4 步极速)",
+        "repo_id": SULPHUR3_REPO_ID,
+        "modality": "video_audio",
+        "pipeline_arch": "comfy_h3_sulphur3",
+        "comfy_pack_id": SULPHUR3_PIH3_MODEL_ID,
+        "category": (
+            "ComfyUI 原生 · Sulphur-3 满血无限制 BF16 主干 (37.5GB) + pi-H3 1.5 纯蒸馏 4 步 LoRA (503MB) "
+            "+ 原生视频 VAE + Spark-H3 稀疏加速"
+        ),
+        "approx_size_gb": SULPHUR3_PIH3_APPROX_GB,
+        "files": list(SULPHUR3_PIH3_CATALOG_FILES),
+    }
+    catalog[KANDINSKY_IMAGE_SR_MODEL_ID] = {
+        "id": KANDINSKY_IMAGE_SR_MODEL_ID,
+        "name": "Kandinsky ImageSR 2.0 (图像超分 · 2×/4×)",
+        "repo_id": KANDINSKY_SR_REPO_ID,
+        "modality": "image",
+        "pipeline_arch": "comfy_moss_image_edit",
+        "comfy_pack_id": KANDINSKY_IMAGE_SR_MODEL_ID,
+        "category": "ComfyUI 原生 · 1 步扩散图像超分 · BF16 / INT8 ConvRot + FLUX.1 VAE",
+        "approx_size_gb": KANDINSKY_IMAGE_SR_APPROX_GB,
+        "files": list(KANDINSKY_IMAGE_SR_CATALOG_FILES),
+    }
+    catalog[KANDINSKY_VIDEO_SR_MODEL_ID] = {
+        "id": KANDINSKY_VIDEO_SR_MODEL_ID,
+        "name": "Kandinsky 6.0 VSR 2.0 (视频精修超分 · 2×/2.25×/4×)",
+        "repo_id": KANDINSKY_SR_REPO_ID,
+        "modality": "video_audio",
+        "pipeline_arch": "comfy_recavsr_upscaler",
+        "comfy_pack_id": KANDINSKY_VIDEO_SR_MODEL_ID,
+        "category": "ComfyUI 原生 · 2 步蒸馏视频超分 · BF16 / INT8 ConvRot + KVAE 3D",
+        "approx_size_gb": KANDINSKY_VIDEO_SR_APPROX_GB,
+        "files": list(KANDINSKY_VIDEO_SR_CATALOG_FILES),
     }
 
     if isinstance(app_globals.get("MINIMAX_H3_IMAGE_FILES"), list):
         app_globals["MINIMAX_H3_IMAGE_FILES"] = list(H3_IMAGE_CATALOG_FILES)
     if isinstance(app_globals.get("BUILTIN_MODEL_IDS"), set):
-        app_globals["BUILTIN_MODEL_IDS"].update({"minimax_h3_image", TRIPRISM_MODEL_ID})
+        app_globals["BUILTIN_MODEL_IDS"].update(managed_pack_ids)
     cached_status_map = app_globals.get("_CACHED_FILE_STATUS_MAP")
     if isinstance(cached_status_map, dict):
-        cached_status_map.pop("minimax_h3_image", None)
-        cached_status_map.pop(TRIPRISM_MODEL_ID, None)
+        for cache_id in managed_pack_ids:
+            cached_status_map.pop(cache_id, None)
+
+    orig_json_req = app_globals.get("_comfy_api_json_request")
+    if callable(orig_json_req) and not getattr(orig_json_req, "_canvashub_history_filter_wrapped", False):
+
+        def _wrapped_comfy_api_json_request(*args: Any, **kwargs: Any) -> Any:
+            resp = orig_json_req(*args, **kwargs)
+            url = str(args[0] if args else kwargs.get("url") or "")
+            if "/history" in url:
+                return _filter_comfy_history_outputs(resp)
+            return resp
+
+        _wrapped_comfy_api_json_request._canvashub_history_filter_wrapped = True  # type: ignore[attr-defined]
+        app_globals["_comfy_api_json_request"] = _wrapped_comfy_api_json_request
 
     json_request_fn = app_globals.get("_comfy_api_json_request") or _default_json_request
 
@@ -906,6 +1981,194 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         _wrapped_run_async_generation_job._canvashub_h3img_ctx_wrapped = True
         app_globals["_run_async_generation_job"] = _wrapped_run_async_generation_job
 
+    def _is_valid_lora_file(path: str) -> bool:
+        try:
+            _validate_downloaded_safetensors(path)
+            return True
+        except Exception:
+            return False
+
+    def _ensure_comfy_lora_available(
+        comfy_root: str,
+        persist_root: str,
+        base_url: str,
+        *,
+        filename: str,
+        repo_spec: str,
+        repo_file: str,
+        model_id: str,
+        display_label: str,
+        node_class: str,
+        input_key: str,
+        fallback_warn: str,
+    ) -> str:
+        comfy_loras_dir = os.path.join(comfy_root, "models", "loras")
+        comfy_lora_path = os.path.join(comfy_loras_dir, filename)
+
+        def _locate_existing_lora() -> str:
+            if _is_valid_lora_file(comfy_lora_path):
+                return comfy_lora_path
+            find_fn = app_globals.get("_find_comfy_pack_model_file")
+            if callable(find_fn):
+                try:
+                    found = find_fn("loras", filename)
+                    if found and _is_valid_lora_file(str(found)):
+                        return str(found)
+                except Exception:
+                    pass
+            persist_lora_path = os.path.join(persist_root, "models", "loras", filename)
+            if _is_valid_lora_file(persist_lora_path):
+                return persist_lora_path
+            return ""
+
+        existing = _locate_existing_lora()
+        if existing and os.path.abspath(existing) != os.path.abspath(comfy_lora_path):
+            os.makedirs(comfy_loras_dir, exist_ok=True)
+            try:
+                if os.path.lexists(comfy_lora_path):
+                    os.unlink(comfy_lora_path)
+                os.symlink(existing, comfy_lora_path)
+            except OSError:
+                shutil.copy2(existing, comfy_lora_path)
+
+        if not _is_valid_lora_file(comfy_lora_path):
+            fast_dl = app_globals.get("fast_parallel_hf_download")
+            if not callable(fast_dl):
+                return ""
+            try:
+                with _LORA_DOWNLOAD_LOCK:
+                    if not _is_valid_lora_file(comfy_lora_path):
+                        os.makedirs(comfy_loras_dir, exist_ok=True)
+                        print(
+                            f"[CanvasHub] 检测到缺少 {display_label}，正在按需自动拉取 -> {filename}...",
+                            flush=True,
+                        )
+                        dl_path = fast_dl(
+                            repo_id=repo_spec,
+                            filename=repo_file,
+                            dest_dir=comfy_loras_dir,
+                            hf_token=str(app_globals.get("HF_TOKEN") or ""),
+                            num_connections=8,
+                        )
+                        if dl_path and os.path.isfile(dl_path) and os.path.abspath(dl_path) != os.path.abspath(comfy_lora_path):
+                            os.replace(dl_path, comfy_lora_path)
+                            top_nested = repo_file.split("/", 1)[0] if "/" in repo_file else ""
+                            if top_nested:
+                                shutil.rmtree(os.path.join(comfy_loras_dir, top_nested), ignore_errors=True)
+                        status_cache = app_globals.get("_CACHED_FILE_STATUS_MAP")
+                        if isinstance(status_cache, dict):
+                            status_cache.pop(model_id, None)
+            except Exception as exc:
+                print(f"⚠️ {display_label} 按需下载失败 ({exc})，{fallback_warn}", flush=True)
+                return ""
+
+        if not _is_valid_lora_file(comfy_lora_path):
+            return ""
+        lora_inputs = _fetch_comfy_node_inputs(base_url, node_class, json_request_fn, timeout=4.0)
+        return _resolve_comfy_combo_choice(lora_inputs, input_key, filename)
+
+    def _ensure_h3_image_lora_available(comfy_root: str, persist_root: str, base_url: str) -> str:
+        return _ensure_comfy_lora_available(
+            comfy_root,
+            persist_root,
+            base_url,
+            filename=H3_IMAGE_CHENXING_LORA,
+            repo_spec=H3_IMAGE_CHENXING_LORA_REPO_SPEC,
+            repo_file=H3_IMAGE_CHENXING_LORA_MS_FILE,
+            model_id="minimax_h3_image",
+            display_label="KOOK 尘星 LoRA",
+            node_class="LoraLoaderModelOnly",
+            input_key="lora_name",
+            fallback_warn="本次将回退原版 MiniMax-H3-Image 主干推理...",
+        )
+
+    def _ensure_pih3_4step_lora_available(comfy_root: str, persist_root: str, base_url: str) -> str:
+        return _ensure_comfy_lora_available(
+            comfy_root,
+            persist_root,
+            base_url,
+            filename=PIH3_4STEP_LORA,
+            repo_spec=PIH3_REPO_ID,
+            repo_file=PIH3_4STEP_LORA_REPO_PATH,
+            model_id=SULPHUR3_PIH3_MODEL_ID,
+            display_label="pi-H3 1.5 纯蒸馏 4 步 LoRA",
+            node_class="Load LakonLab Adapter",
+            input_key="adapter_name",
+            fallback_warn="本次无法加载 pi-H3 1.5 加速器...",
+        )
+
+    spark_install_lock = threading.Lock()
+    spark_install_failed: set[tuple[str, str]] = set()
+
+    def _detect_or_install_spark_node(base_url: str) -> str:
+        """Return an available Spark-H3 node class for the current CUDA SM, or empty string on fallback."""
+        try:
+            import torch  # type: ignore
+
+            if not torch.cuda.is_available():
+                return ""
+            cap = tuple(int(v) for v in torch.cuda.get_device_capability(0)[:2])
+        except Exception:
+            return ""
+
+        spec = SPARK_H3_NODE_BY_CAP.get(cap)
+        if not spec:
+            return ""
+        arch_tag, spark_cls = spec
+        if _fetch_comfy_node_inputs(base_url, spark_cls, json_request_fn, timeout=3.0) is not None:
+            return spark_cls
+
+        cache_key = (base_url, spark_cls)
+        if cache_key in spark_install_failed:
+            return ""
+
+        if os.name != "posix" or not sys.platform.startswith("linux"):
+            return ""
+
+        install_nodes_fn = app_globals.get("_install_comfy_pack_custom_nodes")
+        resolve_paths = app_globals.get("_resolve_comfyui_persistence_paths")
+        start_comfy = app_globals.get("start_comfyui_core")
+        if not (callable(install_nodes_fn) and callable(resolve_paths) and callable(start_comfy)):
+            return ""
+
+        with spark_install_lock:
+            if cache_key in spark_install_failed:
+                return ""
+            if _fetch_comfy_node_inputs(base_url, spark_cls, json_request_fn, timeout=3.0) is not None:
+                return spark_cls
+            try:
+                import subprocess
+
+                comfy_root, persist_root, _mode, _label, _is_drive = resolve_paths()
+                spark_url = f"{SPARK_H3_RELEASE_BASE}/ComfyUI-Spark-H3-0.2.0-linux-x86_64-{arch_tag}-cu130.zip"
+                install_nodes_fn(
+                    comfy_root,
+                    persist_root,
+                    [{"type": "zip", "name": "ComfyUI-Spark-H3", "url": spark_url, "subdir": "ComfyUI-Spark-H3"}],
+                )
+                spark_dir = os.path.join(comfy_root, "custom_nodes", "ComfyUI-Spark-H3")
+                inst_py = os.path.join(spark_dir, "install.py")
+                if os.path.isfile(inst_py):
+                    subprocess.run(
+                        [sys.executable, inst_py],
+                        cwd=spark_dir,
+                        stdin=subprocess.DEVNULL,
+                        timeout=180,
+                        check=True,
+                    )
+                ok_restart, _msg = start_comfy(unload_existing=False, force_restart=True)
+                if ok_restart and _fetch_comfy_node_inputs(base_url, spark_cls, json_request_fn, timeout=5.0) is not None:
+                    return spark_cls
+                spark_install_failed.add(cache_key)
+                print(
+                    f"[CanvasHub] Spark-H3 ({arch_tag}) 安装后未能注册节点 {spark_cls}，本会话回退 Dense Attention",
+                    flush=True,
+                )
+            except Exception as exc:
+                spark_install_failed.add(cache_key)
+                print(f"[CanvasHub] Spark-H3 ({arch_tag}) 自动配置跳过，将回退至 Dense Attention ({exc})", flush=True)
+        return ""
+
     def _comfy_run_minimax_h3_image_inference(
         active_pipe: Any,
         prompt: str,
@@ -976,6 +2239,12 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
             if w * h >= 12_000_000:
                 tiled_schema = _fetch_comfy_node_inputs(base_url, "VAEDecodeTiled", json_request_fn, timeout=4.0)
 
+            h3_opts = parse_h3_image_options(req_obj)
+            active_lora_name = ""
+            active_lora_strength = h3_opts["lora_strength"]
+            if h3_opts["lora_enabled"] and active_lora_strength > 0.0:
+                active_lora_name = _ensure_h3_image_lora_available(comfy_root, persist_root, base_url)
+
             save_prefix = f"image/comfy_h3_image_{run_token}_{int(seed)}"
             api_prompt = build_comfy_h3_image_prompt(
                 prompt=prompt,
@@ -985,6 +2254,8 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 ref_image_filenames=ref_filenames,
                 save_prefix=save_prefix,
                 tiled_vae_schema=tiled_schema,
+                lora_name=active_lora_name,
+                lora_strength=active_lora_strength,
             )
 
             try:
@@ -1085,8 +2356,9 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 out_img.load()
 
             elapsed_total = round(time.time() - t_start, 1)
+            lora_tag = f"{active_lora_name}@{active_lora_strength:.2f}" if active_lora_name else "off"
             print(
-                f"[CanvasHub] MiniMax-H3-Image ComfyUI 推理完成 ({w}x{h}, refs={len(ref_filenames)}): {elapsed_total:.1f}s",
+                f"[CanvasHub] MiniMax-H3-Image ComfyUI 推理完成 ({w}x{h}, refs={len(ref_filenames)}, lora={lora_tag}): {elapsed_total:.1f}s",
                 flush=True,
             )
             return out_img
@@ -1286,6 +2558,43 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 prompt, tri_patched = patch_comfy_h3_triprism_prompt(prompt)
                 if tri_patched:
                     print("[CanvasHub] 已将 ComfyUI 节点图切换为 TriPRISM BF16 主干 (euler 采样)", flush=True)
+            elif target_model_id == SULPHUR3_PIH3_MODEL_ID:
+                comfy_state = app_globals.get("COMFYUI_STATE")
+                local_port = comfy_state.get("local_port") if isinstance(comfy_state, dict) else None
+                comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
+                base_url = f"http://127.0.0.1:{comfy_port}"
+                _ensure_comfy_custom_nodes_loaded(
+                    base_url,
+                    [(
+                        "Load LakonLab Adapter",
+                        SULPHUR3_PIH3_MODEL_ID,
+                        [dict(PIFLOW_NODE_SPEC)],
+                        ["diffusion_models", "text_encoders", "vae", "loras"],
+                    )],
+                )
+                spark_node = _detect_or_install_spark_node(base_url)
+                resolve_paths = app_globals.get("_resolve_comfyui_persistence_paths")
+                if callable(resolve_paths):
+                    comfy_root, persist_root, _, _, _ = resolve_paths()
+                else:
+                    comfy_root = "/content/ComfyUI"
+                    persist_root = comfy_root
+                resolved_lora = _ensure_pih3_4step_lora_available(comfy_root, persist_root, base_url)
+                if not resolved_lora:
+                    raise RuntimeError(f"未能加载或下载 pi-H3 1.5 加速器权重 ({PIH3_4STEP_LORA})")
+                req_steps = int(getattr(req_obj, "num_inference_steps", 4) or 4) if req_obj is not None else 4
+                prompt, pih3_patched = patch_comfy_h3_sulphur3_pih3_prompt(
+                    prompt,
+                    lora_name=resolved_lora,
+                    spark_node_name=spark_node,
+                    steps=req_steps,
+                )
+                if pih3_patched:
+                    attn_tag = spark_node or "dense"
+                    print(
+                        f"[CanvasHub] 已将 ComfyUI 节点图切换为 Sulphur-3 · pi-H3 1.5 ({req_steps} 步纯蒸馏 · {attn_tag} · 原生 VAE)",
+                        flush=True,
+                    )
             class_types = (
                 {spec.get("class_type") for spec in prompt.values() if isinstance(spec, dict)}
                 if isinstance(prompt, dict)
@@ -1323,10 +2632,200 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 local_port = comfy_state.get("local_port") if isinstance(comfy_state, dict) else None
                 comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
                 _ensure_comfy_custom_nodes_loaded(f"http://127.0.0.1:{comfy_port}", requirements)
+            has_sigma = "MiniMaxH3SigmaShift" in class_types
+            has_spark = any(str(ct or "").startswith(SPARK_H3_NODE_PREFIX) for ct in class_types)
+            has_bfs_tara = "BFSMiniMaxH3NativeTemporal" in class_types
+            if (
+                isinstance(prompt, dict)
+                and has_sigma
+                and not has_spark
+                and not has_bfs_tara
+                and target_model_id != SULPHUR3_PIH3_MODEL_ID
+            ):
+                comfy_state = app_globals.get("COMFYUI_STATE")
+                local_port = comfy_state.get("local_port") if isinstance(comfy_state, dict) else None
+                comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
+                base_url = f"http://127.0.0.1:{comfy_port}"
+                spark_node = _detect_or_install_spark_node(base_url)
+                if spark_node:
+                    req_steps = int(getattr(req_obj, "num_inference_steps", 0) or 0) if req_obj is not None else 0
+                    prompt, spark_patched = patch_comfy_h3_spark_attention_prompt(
+                        prompt,
+                        spark_node_name=spark_node,
+                        steps=(req_steps or None),
+                        mode=SPARK_H3_DEFAULT_MODE,
+                        warmup_ratio=SPARK_H3_DEFAULT_WARMUP_RATIO,
+                    )
+                    if spark_patched:
+                        print(
+                            f"[CanvasHub] 已为 {target_model_id or pipeline_arch or 'minimax_h3'} "
+                            f"自动启用 {spark_node} 稀疏加速 (fidelity · warmup={SPARK_H3_DEFAULT_WARMUP_RATIO:.0%})",
+                            flush=True,
+                        )
             return prompt
 
         _wrapped_build_comfy_h3_api_prompt_for_request._canvashub_h3vid_patched = True
         app_globals["_build_comfy_h3_api_prompt_for_request"] = _wrapped_build_comfy_h3_api_prompt_for_request
+
+    orig_ensure_vram = app_globals.get("_ensure_vram_for_new_model_locked")
+    if callable(orig_ensure_vram) and not getattr(orig_ensure_vram, "_canvashub_vram_coreside_wrapped", False):
+
+        def _wrapped_ensure_vram_for_new_model_locked(target_id: str, required_free_gb: float) -> list[str]:
+            live_catalog = app_globals.get("MODEL_CATALOG") or catalog
+            loaded_runtimes = app_globals.get("LOADED_RUNTIMES")
+            adjusted_required = float(required_free_gb)
+            if target_id in _UPSCALER_MIN_FREE_VRAM_GB:
+                adjusted_required = min(adjusted_required, _UPSCALER_MIN_FREE_VRAM_GB[target_id])
+
+            if not _is_comfy_model_id(target_id, live_catalog) or not isinstance(loaded_runtimes, dict):
+                return orig_ensure_vram(target_id, adjusted_required)
+
+            stashed_comfy: list[tuple[str, Any]] = []
+            for mid in list(loaded_runtimes.keys()):
+                if mid == target_id:
+                    continue
+                entry = loaded_runtimes.get(mid)
+                if _is_comfy_runtime_entry(mid, entry, live_catalog):
+                    stashed_comfy.append((mid, loaded_runtimes.pop(mid)))
+
+            prev_stashed_count = int(getattr(_COMFY_STASH_CTX, "count", 0) or 0)
+            _COMFY_STASH_CTX.count = prev_stashed_count + len(stashed_comfy)
+            try:
+                return orig_ensure_vram(target_id, adjusted_required)
+            finally:
+                _COMFY_STASH_CTX.count = prev_stashed_count
+                if stashed_comfy:
+                    tail = list(loaded_runtimes.items())
+                    loaded_runtimes.clear()
+                    for mid, entry in stashed_comfy:
+                        loaded_runtimes[mid] = entry
+                    for mid, entry in tail:
+                        if mid not in loaded_runtimes:
+                            loaded_runtimes[mid] = entry
+
+        _wrapped_ensure_vram_for_new_model_locked._canvashub_vram_coreside_wrapped = True  # type: ignore[attr-defined]
+        app_globals["_ensure_vram_for_new_model_locked"] = _wrapped_ensure_vram_for_new_model_locked
+
+    orig_release_pipe = app_globals.get("_release_pipeline_object")
+    if callable(orig_release_pipe) and not getattr(orig_release_pipe, "_canvashub_release_coreside_wrapped", False):
+
+        def _wrapped_release_pipeline_object(pipe_obj: Any) -> Any:
+            if isinstance(pipe_obj, dict) and pipe_obj.get("backend") == "comfy_h3":
+                live_catalog = app_globals.get("MODEL_CATALOG") or catalog
+                loaded_runtimes = app_globals.get("LOADED_RUNTIMES") or {}
+                has_other_comfy = int(getattr(_COMFY_STASH_CTX, "count", 0) or 0) > 0 or any(
+                    _is_comfy_runtime_entry(mid, entry, live_catalog) and entry.get("pipeline") is not pipe_obj
+                    for mid, entry in (loaded_runtimes.items() if isinstance(loaded_runtimes, dict) else ())
+                )
+                if has_other_comfy:
+                    return None
+            return orig_release_pipe(pipe_obj)
+
+        _wrapped_release_pipeline_object._canvashub_release_coreside_wrapped = True  # type: ignore[attr-defined]
+        app_globals["_release_pipeline_object"] = _wrapped_release_pipeline_object
+
+    orig_moss_builder = app_globals.get("_build_moss_image_api_prompt_for_request")
+    if callable(orig_moss_builder) and not getattr(orig_moss_builder, "_canvashub_kandinsky_imgsr_wrapped", False):
+
+        def _wrapped_build_moss_image_api_prompt_for_request(
+            req: Any,
+            seed: int,
+            ref_image_filenames: list[str] | None = None,
+            save_prefix: str = "image/EasyColab_MOSS",
+        ) -> dict[str, Any]:
+            if str(getattr(req, "model_id", "") or "").strip() == KANDINSKY_IMAGE_SR_MODEL_ID:
+                refs = [str(x).strip() for x in (ref_image_filenames or []) if str(x).strip()]
+                if not refs:
+                    raise RuntimeError("图像超分模式下请先上传待超分的原图 (<Picture 1>)")
+                comfy_state = app_globals.get("COMFYUI_STATE")
+                local_port = comfy_state.get("local_port") if isinstance(comfy_state, dict) else None
+                comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
+                base_url = f"http://127.0.0.1:{comfy_port}"
+                _ensure_comfy_custom_nodes_loaded(
+                    base_url,
+                    [("KandinskyImageSRLoader", KANDINSKY_IMAGE_SR_MODEL_ID, [dict(KANDINSKY_SR_NODE_SPEC)], ["diffusion_models", "vae"])],
+                )
+                _free_comfy_vram_if_tight(base_url, 28.0, json_request_fn)
+                opts = parse_upscale_options(req)
+                preferred_dit = KANDINSKY_IMAGE_SR_INT8 if opts["precision"] == "int8" else KANDINSKY_IMAGE_SR_BF16
+                loader_inputs = _fetch_comfy_node_inputs(base_url, "KandinskyImageSRLoader", json_request_fn, timeout=4.0)
+                vae_inputs = _fetch_comfy_node_inputs(base_url, "VAELoader", json_request_fn, timeout=4.0)
+                model_name = _resolve_comfy_combo_choice(loader_inputs, "model", preferred_dit)
+                vae_name = _resolve_comfy_combo_choice(vae_inputs, "vae_name", FLUX1_VAE_FILENAME)
+                return build_kandinsky_image_sr_prompt(
+                    input_image_filename=refs[0],
+                    model_name=model_name,
+                    vae_name=vae_name,
+                    scale=opts["scale"],
+                    creativity=opts["creativity"],
+                    tile_batch_size=opts["tile_batch_size"],
+                    kernels=opts["kernels"],
+                    save_prefix=save_prefix,
+                )
+            return orig_moss_builder(req, seed, ref_image_filenames=ref_image_filenames, save_prefix=save_prefix)
+
+        _wrapped_build_moss_image_api_prompt_for_request._canvashub_kandinsky_imgsr_wrapped = True  # type: ignore[attr-defined]
+        app_globals["_build_moss_image_api_prompt_for_request"] = _wrapped_build_moss_image_api_prompt_for_request
+
+    orig_recavsr_builder = app_globals.get("_build_recavsr_api_prompt_for_request")
+    if callable(orig_recavsr_builder) and not getattr(orig_recavsr_builder, "_canvashub_kandinsky_vsr_wrapped", False):
+
+        def _wrapped_build_recavsr_api_prompt_for_request(
+            req: Any,
+            seed: int,
+            ref_video_filename: str,
+            save_prefix: str = "video/EasyColab_ReCaVSR",
+        ) -> dict[str, Any]:
+            model_id = str(getattr(req, "model_id", "") or "").strip()
+            comfy_state = app_globals.get("COMFYUI_STATE")
+            local_port = comfy_state.get("local_port") if isinstance(comfy_state, dict) else None
+            comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
+            base_url = f"http://127.0.0.1:{comfy_port}"
+            if model_id == KANDINSKY_VIDEO_SR_MODEL_ID:
+                if not str(ref_video_filename or "").strip():
+                    raise RuntimeError("视频超分模式下请先上传待超分的原视频 (<Video 1>)")
+                _ensure_comfy_custom_nodes_loaded(
+                    base_url,
+                    [("KandinskyVideoSRLoader", KANDINSKY_VIDEO_SR_MODEL_ID, [dict(KANDINSKY_SR_NODE_SPEC)], ["diffusion_models", "vae", "latent_upscale_models"])],
+                )
+                _free_comfy_vram_if_tight(base_url, 40.0, json_request_fn)
+                opts = parse_upscale_options(req)
+                preferred_dit = KANDINSKY_VSR_INT8 if opts["precision"] == "int8" else KANDINSKY_VSR_BF16
+                loader_inputs = _fetch_comfy_node_inputs(base_url, "KandinskyVideoSRLoader", json_request_fn, timeout=4.0)
+                dit_name = _resolve_comfy_combo_choice(loader_inputs, "dit", preferred_dit)
+                kvae_name = _resolve_comfy_combo_choice(loader_inputs, "kvae", KANDINSKY_KVAE_BF16)
+                x2_name = _resolve_comfy_combo_choice(loader_inputs, "upscaler_x2", KANDINSKY_LU_X2_BF16)
+                x4_name = _resolve_comfy_combo_choice(loader_inputs, "upscaler_x4", KANDINSKY_LU_X4_BF16)
+                return build_kandinsky_video_sr_prompt(
+                    input_video_filename=ref_video_filename,
+                    dit_name=dit_name,
+                    kvae_name=kvae_name,
+                    upscaler_x2_name=x2_name,
+                    upscaler_x4_name=x4_name,
+                    scale=opts["scale"],
+                    seed=seed,
+                    overlap=opts["overlap"],
+                    encoder=opts["encoder"],
+                    fps=opts["fps"],
+                    kernels=opts["kernels"],
+                    window_frames=opts["window_frames"],
+                    stitch=opts["stitch"],
+                    save_prefix=save_prefix,
+                )
+            _ensure_comfy_custom_nodes_loaded(
+                base_url,
+                [("ReCaVSRLoader", RECAVSR_MODEL_ID, [dict(RECAVSR_NODE_SPEC)], ["recavsr"])],
+            )
+            _free_comfy_vram_if_tight(base_url, 32.0, json_request_fn)
+            return orig_recavsr_builder(
+                req=req,
+                seed=seed,
+                ref_video_filename=ref_video_filename,
+                save_prefix=save_prefix,
+            )
+
+        _wrapped_build_recavsr_api_prompt_for_request._canvashub_kandinsky_vsr_wrapped = True  # type: ignore[attr-defined]
+        app_globals["_build_recavsr_api_prompt_for_request"] = _wrapped_build_recavsr_api_prompt_for_request
 
     orig_fast_dl = app_globals.get("fast_parallel_hf_download")
     if callable(orig_fast_dl) and not getattr(orig_fast_dl, "_canvashub_live_speed_wrapped", False):

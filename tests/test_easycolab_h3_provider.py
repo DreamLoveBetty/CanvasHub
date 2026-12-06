@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import requests
+
 from backend import app_config
 from backend.provider_easycolab_h3 import EasyColabH3Client, snap_h3_frames, snap_multiple_of_32
 from backend.services.easycolab_h3_generation import EasyColabH3Service
@@ -270,6 +272,144 @@ class EasyColabH3ProviderTests(unittest.TestCase):
         with mock.patch("backend.provider_easycolab_h3.requests.request", return_value=resp_502):
             with self.assertRaisesRegex(RuntimeError, r"^Colab 云端返回了非 JSON 响应（HTTP 502）$"):
                 client.status()
+
+    @staticmethod
+    def _mock_stream_response(*, status_code=200, headers=None, chunks=(), error_after_chunks=None):
+        resp = mock.MagicMock()
+        resp.status_code = status_code
+        resp.ok = 200 <= status_code < 300
+        resp.headers = dict(headers or {})
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+
+        def _iter_content(chunk_size=256 * 1024):
+            for chunk in chunks:
+                yield chunk
+            if error_after_chunks is not None:
+                raise error_after_chunks
+
+        resp.iter_content.side_effect = _iter_content
+        return resp
+
+    def test_download_media_retries_on_ssl_eof_and_backs_off(self):
+        client = EasyColabH3Client("https://demo.gradio.live", "secret-password-value")
+        ok_resp = self._mock_stream_response(
+            status_code=200,
+            headers={"Content-Type": "video/mp4", "Content-Length": "7"},
+            chunks=[b"mp4data"],
+        )
+        side_effects = [
+            requests.exceptions.SSLError("UNEXPECTED_EOF_WHILE_READING"),
+            requests.exceptions.SSLError("UNEXPECTED_EOF_WHILE_READING"),
+            ok_resp,
+        ]
+        with mock.patch("backend.provider_easycolab_h3.requests.get", side_effect=side_effects) as m_get, \
+                mock.patch("backend.provider_easycolab_h3.time.sleep") as m_sleep:
+            data, mime, url = client.download_media("/minimax_api/video/test.mp4", 1024)
+        self.assertEqual(data, b"mp4data")
+        self.assertEqual(mime, "video/mp4")
+        self.assertEqual(url, "https://demo.gradio.live/minimax_api/video/test.mp4")
+        self.assertEqual(m_get.call_count, 3)
+        self.assertEqual([call.args[0] for call in m_sleep.call_args_list], [1.5, 3.0])
+
+    def test_download_media_resumes_with_range_on_midstream_drop(self):
+        client = EasyColabH3Client("https://demo.gradio.live", "secret-password-value")
+        seen_headers = []
+
+        def fake_get(url, headers=None, **kwargs):
+            seen_headers.append(dict(headers or {}))
+            if len(seen_headers) == 1:
+                return self._mock_stream_response(
+                    status_code=200,
+                    headers={"Content-Type": "video/mp4", "Content-Length": "10", "ETag": '"v1"'},
+                    chunks=[b"12345"],
+                    error_after_chunks=requests.exceptions.ChunkedEncodingError("drop"),
+                )
+            return self._mock_stream_response(
+                status_code=206,
+                headers={"Content-Range": "bytes 5-9/10", "Content-Length": "5"},
+                chunks=[b"67890"],
+            )
+
+        with mock.patch("backend.provider_easycolab_h3.requests.get", side_effect=fake_get) as m_get, \
+                mock.patch("backend.provider_easycolab_h3.time.sleep"):
+            data, mime, _ = client.download_media("/minimax_api/video/test.mp4", 1024, retry_backoff=0)
+        self.assertEqual(data, b"1234567890")
+        self.assertEqual(mime, "video/mp4")
+        self.assertEqual(m_get.call_count, 2)
+        self.assertNotIn("Range", seen_headers[0])
+        self.assertEqual(seen_headers[1].get("Range"), "bytes=5-")
+        self.assertEqual(seen_headers[1].get("If-Range"), '"v1"')
+
+    def test_download_media_retries_truncated_download_and_handles_full_200_fallback(self):
+        client = EasyColabH3Client("https://demo.gradio.live", "secret-password-value")
+        responses = [
+            self._mock_stream_response(
+                status_code=200,
+                headers={"Content-Type": "video/mp4", "Content-Length": "10"},
+                chunks=[b"1234"],
+            ),
+            self._mock_stream_response(
+                status_code=200,
+                headers={"Content-Type": "video/mp4", "Content-Length": "10"},
+                chunks=[b"0123456789"],
+            ),
+        ]
+        with mock.patch("backend.provider_easycolab_h3.requests.get", side_effect=responses) as m_get, \
+                mock.patch("backend.provider_easycolab_h3.time.sleep"):
+            data, mime, _ = client.download_media("/minimax_api/video/test.mp4", 1024, retry_backoff=0)
+        self.assertEqual(data, b"0123456789")
+        self.assertEqual(mime, "video/mp4")
+        self.assertEqual(m_get.call_count, 2)
+
+    def test_download_media_retries_502_but_fails_fast_on_non_retryable_errors(self):
+        client = EasyColabH3Client("https://demo.gradio.live", "secret-password-value")
+        retry_responses = [
+            self._mock_stream_response(status_code=502),
+            self._mock_stream_response(
+                status_code=200,
+                headers={"Content-Type": "image/png", "Content-Length": "3"},
+                chunks=[b"png"],
+            ),
+        ]
+        with mock.patch("backend.provider_easycolab_h3.requests.get", side_effect=retry_responses) as m_get, \
+                mock.patch("backend.provider_easycolab_h3.time.sleep"):
+            data, mime, _ = client.download_media("/minimax_api/media/a.png", 1024, retry_backoff=0)
+        self.assertEqual(data, b"png")
+        self.assertEqual(mime, "image/png")
+        self.assertEqual(m_get.call_count, 2)
+
+        non_retry_cases = [
+            (self._mock_stream_response(status_code=401), "鉴权失败"),
+            (self._mock_stream_response(status_code=404), "HTTP 404"),
+            (self._mock_stream_response(status_code=302), "拒绝重定向"),
+            (
+                self._mock_stream_response(
+                    status_code=200,
+                    headers={"Content-Length": "2048"},
+                    chunks=[b"x" * 16],
+                ),
+                "超过允许大小上限",
+            ),
+        ]
+        for resp, pattern in non_retry_cases:
+            with mock.patch("backend.provider_easycolab_h3.requests.get", return_value=resp) as m_get, \
+                    mock.patch("backend.provider_easycolab_h3.time.sleep") as m_sleep:
+                with self.assertRaisesRegex(RuntimeError, pattern):
+                    client.download_media("/minimax_api/video/test.mp4", 1024)
+                self.assertEqual(m_get.call_count, 1)
+                m_sleep.assert_not_called()
+
+    def test_download_media_exhausted_retries_reports_attempts_and_cause(self):
+        client = EasyColabH3Client("https://demo.gradio.live", "secret-password-value")
+        with mock.patch(
+            "backend.provider_easycolab_h3.requests.get",
+            side_effect=requests.exceptions.SSLError("UNEXPECTED_EOF_WHILE_READING"),
+        ) as m_get, mock.patch("backend.provider_easycolab_h3.time.sleep") as m_sleep:
+            with self.assertRaisesRegex(RuntimeError, r"重试 3 次.*UNEXPECTED_EOF_WHILE_READING"):
+                client.download_media("/minimax_api/video/test.mp4", 1024, max_attempts=3, retry_backoff=1.0)
+        self.assertEqual(m_get.call_count, 3)
+        self.assertEqual([call.args[0] for call in m_sleep.call_args_list], [1.0, 2.0])
 
     def test_service_prepare_submit_poll_archive_and_telegram(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1050,6 +1190,41 @@ class EasyColabH3ProviderTests(unittest.TestCase):
         self.assertEqual(payload3["task_mode"], "fl2va")
         self.assertTrue(payload3["first_frame_base64"])
 
+    def test_sulphur3_pih3_catalog_and_prepare(self):
+        from backend.provider_easycolab_h3 import MODEL_CATALOG
+        from backend.services.easycolab_h3_generation import EasyColabH3Service
+
+        spec = MODEL_CATALOG["minimax_h3_sulphur3_pih3"]
+        self.assertEqual(spec["kind"], "video")
+        self.assertEqual(spec["default_mode"], "t2va")
+        self.assertEqual(spec["repo_id"], "SulphurAI/Sulphur-3")
+        self.assertTrue(spec["steps_range"]["fixed"])
+        self.assertEqual(spec["defaults"]["num_inference_steps"], 4)
+        self.assertEqual([m["id"] for m in spec["modes"]], ["t2va", "fl2va"])
+
+        svc = EasyColabH3Service(
+            get_config=lambda: {},
+            create_task=lambda *a, **kw: None,
+            get_task=lambda _tid: None,
+            get_all_tasks=lambda limit=5000: [],
+            update_task=lambda *a, **kw: None,
+            update_task_status=lambda *a, **kw: None,
+            update_task_fields=lambda *a, **kw: None,
+            daily_output_dir=lambda: Path("."),
+            send_document=lambda *a, **kw: None,
+        )
+        kind, _prompt, _sp, payload, pub = svc._prepare({
+            "model_id": "minimax_h3_sulphur3_pih3",
+            "prompt": "golden twilight scene",
+            "parameters": {"task_mode": "t2va", "width": 1344, "height": 768, "num_frames": 362, "num_inference_steps": 4},
+        })
+        self.assertEqual(kind, "video")
+        self.assertEqual(payload["model_id"], "minimax_h3_sulphur3_pih3")
+        self.assertEqual(payload["num_inference_steps"], 4)
+        self.assertEqual(payload["num_frames"], 362)
+        self.assertEqual(pub["num_inference_steps"], 4)
+        self.assertNotIn("corrector_enabled", payload)
+
     def test_download_speed_enrichment_and_inplace_log_keys(self):
         from backend.colab_runtime.manager import ColabRuntimeManager
         from backend.services.easycolab_h3_generation import (
@@ -1576,6 +1751,117 @@ class EasyColabH3ProviderTests(unittest.TestCase):
             self.assertFalse(task_d["params"]["parameters"]["keep_ref_video_audio"])
             self.assertFalse((root / "case_d" / "ref-audio").exists())
             self.assertEqual(out_d.read_bytes(), cloud_1_5)
+
+    def test_h3_image_chenxing_lora_defaults_marker_encoding_and_clamping(self):
+        from backend.provider_easycolab_h3 import MODEL_CATALOG
+
+        img_spec = MODEL_CATALOG["minimax_h3_image"]
+        self.assertTrue(img_spec["supports_lora"])
+        self.assertTrue(img_spec["defaults"]["lora_enabled"])
+        self.assertEqual(img_spec["defaults"]["lora_strength"], 0.8)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = EasyColabH3Service(
+                get_config=lambda: {"effective_base_url": "https://demo.gradio.live", "effective_password": "pw"},
+                create_task=lambda *a, **kw: None,
+                get_task=lambda tid: None,
+                get_all_tasks=lambda limit=5000: [],
+                update_task=lambda *a, **kw: None,
+                update_task_status=lambda *a, **kw: None,
+                update_task_fields=lambda *a, **kw: None,
+                daily_output_dir=lambda: Path(tmp),
+                send_document=lambda *a, **kw: None,
+            )
+
+            # Default enables LoRA with strength 0.8 via soundscape_prompt marker.
+            _, _, _, body_def, pub_def = svc._prepare({
+                "kind": "image",
+                "model_id": "minimax_h3_image",
+                "task_mode": "t2i",
+                "prompt": "editorial portrait",
+            })
+            self.assertTrue(pub_def["lora_enabled"])
+            self.assertEqual(pub_def["lora_strength"], 0.8)
+            self.assertEqual(
+                json.loads(body_def["soundscape_prompt"].split(":", 1)[1]),
+                {"lora_enabled": True, "lora_strength": 0.8},
+            )
+
+            # Explicit off + out-of-range clamping + sidecar summary.
+            _, _, _, body_off, pub_off = svc._prepare({
+                "kind": "image",
+                "model_id": "minimax_h3_image",
+                "task_mode": "t2i",
+                "prompt": "editorial portrait",
+                "parameters": {"lora_enabled": False, "lora_strength": 3.0},
+            })
+            self.assertFalse(pub_off["lora_enabled"])
+            self.assertEqual(pub_off["lora_strength"], 1.5)
+            self.assertEqual(
+                json.loads(body_off["soundscape_prompt"].split(":", 1)[1]),
+                {"lora_enabled": False, "lora_strength": 1.5},
+            )
+            sidecar_on = svc._sidecar_text({"prompt": "p", "params": {"parameters": pub_def}})
+            self.assertIn("LoRA: kook_minimax_h3_image_chenxing (strength=0.8)", sidecar_on)
+            sidecar_off = svc._sidecar_text({"prompt": "p", "params": {"parameters": pub_off}})
+            self.assertIn("LoRA: disabled", sidecar_off)
+
+    def test_run_poll_retries_transient_errors_and_fails_fast_on_job_not_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tasks = {
+                "t_404": {"task_id": "t_404", "status": "queued", "prompt": "p", "params": {"model_id": "kandinsky_video_sr", "kind": "video", "remote_job_id": "rj-404"}},
+                "t_net": {"task_id": "t_net", "status": "queued", "prompt": "p", "params": {"model_id": "kandinsky_video_sr", "kind": "video", "remote_job_id": "rj-net"}},
+            }
+            statuses = []
+
+            def make_svc(client):
+                svc = EasyColabH3Service(
+                    get_config=lambda: {"effective_base_url": "https://demo.trycloudflare.com", "effective_password": "pw"},
+                    create_task=lambda *a, **kw: None,
+                    get_task=lambda tid: dict(tasks[tid]),
+                    get_all_tasks=lambda limit=5000: [],
+                    update_task=lambda tid, st, error=None, **kw: tasks[tid].update({"status": st, "error": error or "", **kw}),
+                    update_task_status=lambda tid, st, msg="", **kw: statuses.append((tid, msg)),
+                    update_task_fields=lambda *a, **kw: None,
+                    daily_output_dir=lambda: root,
+                    send_document=lambda *a, **kw: None,
+                )
+                svc._client = lambda cfg=None: client
+                return svc
+
+            class _Client404:
+                def __init__(self):
+                    self.calls = 0
+
+                def job_status(self, _rj):
+                    self.calls += 1
+                    raise RuntimeError("Job not found")
+
+            c404 = _Client404()
+            with mock.patch("backend.services.easycolab_h3_generation.time.sleep", return_value=None):
+                make_svc(c404).run("t_404")
+            self.assertEqual(c404.calls, 1)
+            self.assertEqual(tasks["t_404"]["status"], "failed")
+            self.assertIn("已丢失", tasks["t_404"]["error"])
+            self.assertIn("Job not found", tasks["t_404"]["error"])
+
+            class _ClientTimeout:
+                def __init__(self):
+                    self.calls = 0
+
+                def job_status(self, _rj):
+                    self.calls += 1
+                    raise requests.ReadTimeout("HTTPSConnectionPool read timed out")
+
+            c_net = _ClientTimeout()
+            with mock.patch("backend.services.easycolab_h3_generation.time.sleep", return_value=None):
+                make_svc(c_net).run("t_net")
+            self.assertEqual(c_net.calls, 8)
+            self.assertEqual(tasks["t_net"]["status"], "failed")
+            self.assertIn("read timed out", tasks["t_net"]["error"])
+            self.assertIn("无损探测恢复", tasks["t_net"]["error"])
+            self.assertTrue(any("正在重试 (7/8)" in msg for tid, msg in statuses if tid == "t_net"))
 
 
 if __name__ == "__main__":

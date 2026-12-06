@@ -32,9 +32,23 @@
       return [];
     }
 
+    function allCatalogModels(catalogData) {
+      const seen = new Set();
+      const merged = [
+        ...flattenCatalogModels(catalogData?.models),
+        ...flattenCatalogModels(catalogData?.upscale_models),
+      ];
+      return merged.filter(item => {
+        const id = String(item?.id || '');
+        if (!id || seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+    }
+
     function modelLabelById(id) {
       if (!id) return '';
-      const item = flattenCatalogModels(h3Catalog?.models).find(m => m?.id === id);
+      const item = allCatalogModels(h3Catalog).find(m => m?.id === id);
       return String(item?.short_label || item?.label || id);
     }
 
@@ -165,7 +179,9 @@
       const isLoading = Boolean(gpu?.is_loading_vram);
       const targetModelId = String(activeModelOp?.modelId || gpu?.active_model_id || '');
       const isCurrentTarget = Boolean(targetModelId && targetModelId === id);
-      const kindLabel = model?.kind === 'video' ? '视频' : '图像';
+      const kindLabel = model?.role === 'upscale'
+        ? (model?.kind === 'video' ? '视频超分' : '图像超分')
+        : (model?.kind === 'video' ? '视频' : '图像');
       const statusBadge = loaded
         ? '显存已加载'
         : (unregistered ? '待注册下载' : (needsDl ? `未下载 (${dl}/${total})` : (total > 0 ? `已下载 (${dl}/${total})` : '权重待确认')));
@@ -173,6 +189,7 @@
       const metaParts = [
         model?.repo_id || '',
         total > 0 ? `权重 ${dl}/${total}` : '',
+        unregistered ? '请先点击上方「无损探测恢复」热更新云端扩展' : '',
         model?.summary || ''
       ].filter(Boolean);
       let actionHtml = '';
@@ -204,7 +221,7 @@
     }
 
     function renderModelsSection(isConnected) {
-      const models = flattenCatalogModels(h3Catalog?.models);
+      const models = allCatalogModels(h3Catalog);
       if (!isConnected || !h3Catalog?.connected || !models.length) return '';
       const gpu = h3Catalog.gpu || {};
       const modelStates = h3Catalog.model_states || {};

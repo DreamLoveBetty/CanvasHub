@@ -126,6 +126,32 @@
         frame_presets: FALLBACK_FRAME_PRESETS
       },
       {
+        id: 'minimax_h3_sulphur3_pih3',
+        kind: 'video',
+        label: 'Sulphur-3 · pi-H3 1.5 (无限制 · 4 步极速)',
+        short_label: 'Sulphur-3 · pi-H3',
+        summary: 'Sulphur-3 满血 BF16 无限制主干 + pi-H3 1.5 纯蒸馏 4 步 LoRA (503MB) + 原生视频 VAE + Spark-H3 稀疏加速 · 极速高清出片，支持文生与首尾帧',
+        default_mode: 't2va',
+        modes: [
+          { id: 't2va', label: '文生有声视频', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false },
+          { id: 'fl2va', label: '首尾帧生视频', max_images: 2, max_audios: 0, max_videos: 0, requires_media: true }
+        ],
+        defaults: {
+          width: 1344, height: 768, num_frames: 124, num_inference_steps: 4, fps: 24,
+          seed: -1, batch_count: 1
+        },
+        steps_range: { min: 4, max: 4, step: 1, fixed: true },
+        supports_audio_ref: false,
+        supports_video_ref: false,
+        supports_ref_image_size: false,
+        supports_corrector: false,
+        supports_tara: false,
+        supports_negative: false,
+        supports_soundscape: true,
+        size_presets: FALLBACK_VIDEO_SIZES,
+        frame_presets: FALLBACK_FRAME_PRESETS
+      },
+      {
         id: 'minimax_h3_triprism',
         kind: 'video',
         label: 'TriPRISM (H3 三融合 · BF16 · 8 步)',
@@ -183,13 +209,14 @@
           { id: 't2i', label: '6 步原生 4K 文生图', max_images: 0, max_audios: 0, max_videos: 0, requires_media: false },
           { id: 'i2i_edit', label: '多参考图指令修图', max_images: 9, max_audios: 0, max_videos: 0, requires_media: true }
         ],
-        defaults: { width: 2048, height: 2048, num_inference_steps: 6, seed: -1, batch_count: 1 },
+        defaults: { width: 2048, height: 2048, num_inference_steps: 6, seed: -1, batch_count: 1, lora_enabled: true, lora_strength: 0.8 },
         steps_range: { min: 6, max: 6, step: 1, fixed: true },
         supports_audio_ref: false,
         supports_video_ref: false,
         supports_ref_image_size: false,
         supports_corrector: false,
         supports_tara: false,
+        supports_lora: true,
         supports_negative: false,
         supports_soundscape: false,
         size_presets: FALLBACK_IMAGE_SIZES,
@@ -538,6 +565,21 @@
               <label><span>预算比例 (0~1)</span><input type="number" min="0" max="1" step="0.05" data-easycolab-h3-field="corrector_budget_fraction" value="${esc(corrBudget)}"></label>
               <label><span>起始步数</span><input type="number" min="0" max="40" step="1" data-easycolab-h3-field="corrector_start_step" value="${esc(corrStart)}"></label>
               <label><span>结束步 (-1 全程)</span><input type="number" min="-1" max="40" step="1" data-easycolab-h3-field="corrector_end_step" value="${esc(corrEnd)}"></label>
+            </div>` : ''}
+          </div>`
+        );
+      }
+
+      if (item.supports_lora) {
+        const loraEnabled = paramValue(node, item, 'lora_enabled') !== false;
+        const loraStrength = Number(paramValue(node, item, 'lora_strength') ?? 0.8);
+        blocks.push(
+          `<div class="desk-easycolab-h3__corrector">
+            <div class="desk-easycolab-h3__corrector-head">
+              <label class="desk-easycolab-h3__check"><input type="checkbox" data-easycolab-h3-field="lora_enabled" ${loraEnabled ? 'checked' : ''}><span>启用 KOOK 尘星写实 LoRA（默认）</span></label>
+            </div>
+            ${loraEnabled ? `<div class="desk-easycolab-h3__corrector-grid">
+              <label><span>LoRA 强度 (0~1.5)</span><input type="number" min="0" max="1.5" step="0.05" data-easycolab-h3-field="lora_strength" value="${esc(loraStrength)}"></label>
             </div>` : ''}
           </div>`
         );
@@ -1460,7 +1502,22 @@
             parameters.corrector_start_step = Number(paramValue(s.node, item, 'corrector_start_step') ?? 0);
             parameters.corrector_end_step = Number(paramValue(s.node, item, 'corrector_end_step') ?? -1);
           }
-          if (item.supports_tara) {
+          if (item.supports_lora) {
+        const loraEnabled = paramValue(node, item, 'lora_enabled') !== false;
+        const loraStrength = Number(paramValue(node, item, 'lora_strength') ?? 0.8);
+        blocks.push(
+          `<div class="desk-easycolab-h3__corrector">
+            <div class="desk-easycolab-h3__corrector-head">
+              <label class="desk-easycolab-h3__check"><input type="checkbox" data-easycolab-h3-field="lora_enabled" ${loraEnabled ? 'checked' : ''}><span>启用 KOOK 尘星写实 LoRA（默认）</span></label>
+            </div>
+            ${loraEnabled ? `<div class="desk-easycolab-h3__corrector-grid">
+              <label><span>LoRA 强度 (0~1.5)</span><input type="number" min="0" max="1.5" step="0.05" data-easycolab-h3-field="lora_strength" value="${esc(loraStrength)}"></label>
+            </div>` : ''}
+          </div>`
+        );
+      }
+
+      if (item.supports_tara) {
             parameters.tara_enabled = paramValue(s.node, item, 'tara_enabled') !== false;
             parameters.tara_lora_strength = Number(paramValue(s.node, item, 'tara_lora_strength') ?? 1.0);
             parameters.tara_strength = Number(paramValue(s.node, item, 'tara_strength') ?? 2.0);
@@ -1471,6 +1528,9 @@
           if (Number(mode?.max_videos || 0) > 0) {
             parameters.keep_ref_video_audio = paramValue(s.node, item, 'keep_ref_video_audio') === true;
           }
+        } else if (item.supports_lora) {
+          parameters.lora_enabled = paramValue(s.node, item, 'lora_enabled') !== false;
+          parameters.lora_strength = Number(paramValue(s.node, item, 'lora_strength') ?? item.defaults.lora_strength ?? 0.8);
         }
 
         const reply = await api.submit({
@@ -1530,7 +1590,7 @@
         }
         return true;
       }
-      if (key === 'task_mode' || key === 'corrector_enabled' || key === 'tara_enabled') {
+      if (key === 'task_mode' || key === 'corrector_enabled' || key === 'tara_enabled' || key === 'lora_enabled') {
         node.parameters[key] = input.type === 'checkbox' ? input.checked : input.value;
         return true;
       }

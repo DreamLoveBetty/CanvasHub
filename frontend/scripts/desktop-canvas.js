@@ -5602,6 +5602,8 @@
     connectNodes,
     refreshVideoNode,
     setImageNodeFromResult,
+    applyNodeLayout,
+    updateLinkPath,
     ensureImageOutputsForConfig,
     save: () => DesktopState.saveSettings(),
     saveState: () => DesktopState.saveSettings({ criticalCanvas: true }),

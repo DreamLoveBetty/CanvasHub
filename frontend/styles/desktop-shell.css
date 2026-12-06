@@ -1351,6 +1351,7 @@ body.desk-app[data-theme] #deskStatusTip .desk-status-tip__filters button.is-act
 }
 
 body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-list,
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__detail,
 body.desk-app[data-theme] #deskStatusTip .desk-status-tip__raw {
   scrollbar-color: var(--desk-status-tip-divider) transparent;
 }
@@ -1495,6 +1496,35 @@ body.desk-app[data-theme] #deskStatusTip[data-tone="error"] .desk-status-tip__su
   color: var(--desk-status-tip-error-ink);
 }
 
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta-section {
+  background: var(--desk-status-tip-card-background);
+  border-color: var(--desk-status-tip-divider);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta-toggle {
+  color: var(--desk-status-tip-muted-ink);
+  background: transparent;
+  box-shadow: none;
+  transition: var(--desk-motion-control-transition);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta-toggle:hover {
+  color: var(--desk-status-tip-title-ink);
+  background: var(--desk-status-tip-row-hover-background);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta-toggle-label {
+  color: var(--desk-status-tip-title-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip :is(.desk-status-tip__meta-toggle-summary, .desk-status-tip__meta-chevron) {
+  color: var(--desk-status-tip-muted-ink);
+}
+
+body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta {
+  border-top-color: var(--desk-status-tip-divider);
+}
+
 body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta div {
   background: transparent;
   border-color: var(--desk-status-tip-divider);
@@ -1577,6 +1607,7 @@ body.desk-app[data-theme] #deskStatusTip :is(
   .desk-status-tip__filters button,
   .desk-status-tip__clear-btn,
   .desk-status-tip__task-item,
+  .desk-status-tip__meta-toggle,
   .desk-status-tip__raw-head button,
   .desk-status-tip__empty-actions button
 ):focus-visible {
@@ -1587,8 +1618,10 @@ body.desk-app[data-theme] #deskStatusTip :is(
 @media (prefers-reduced-motion: reduce) {
   body.desk-app[data-theme] .desk-release__panel,
   body.desk-app[data-theme] #deskStatusTip,
+  body.desk-app[data-theme] #deskStatusTip .desk-status-tip__meta-chevron,
   body.desk-app[data-theme] #deskStatusTip .desk-status-tip__task-item[data-category="busy"] .desk-status-tip__task-dot,
   body.desk-app[data-theme] #deskStatusTip[data-tone="busy"] .desk-status-tip__summary-dot {
     animation: none;
+    transition: none;
   }
 }
