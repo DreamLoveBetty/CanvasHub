@@ -25,6 +25,46 @@ DISABLED_STATUS = "禁用"
 ERROR_STATUS = "异常"
 VERIFICATION_STATUS = "需要验证"
 
+_TASK_MODERATION_MARKERS = (
+    "blocked by upstream moderation",
+    "moderation_blocked",
+    "safety_violations",
+    "rejected by the safety system",
+    "内容政策",
+    "policy violation",
+)
+
+_ACCOUNT_HEALTH_MARKERS = (
+    "http 401",
+    "unauthorized",
+    "token_invalidated",
+    "refresh_token_invalidated",
+    "account_deactivated",
+    "session has ended",
+    "browser verification",
+    "需要浏览器验证",
+    "turnstile",
+    "arkose",
+    "image quota exhausted",
+    "image generation quota reached",
+    "图片创建上限",
+    "free plan limit",
+    "http 429",
+    "rate limit",
+    "限流",
+)
+
+
+def is_account_health_error(error: Any) -> bool:
+    """Return True only when an error reflects account auth/quota/verification health."""
+    text = str(error or "").strip()
+    if not text:
+        return False
+    lower = text.lower()
+    if any(marker in lower for marker in _TASK_MODERATION_MARKERS):
+        return False
+    return any(marker in lower for marker in _ACCOUNT_HEALTH_MARKERS)
+
 
 class AccountStore:
     def __init__(self, db_path: Path | str):
@@ -290,7 +330,7 @@ class AccountStore:
     def list_public_accounts(self) -> list[dict[str, Any]]:
         return [self._public(row) for row in self.list_private_accounts()]
 
-    def record_result(self, access_token: str, success: bool, error: str = "") -> None:
+    def record_result(self, access_token: str, success: bool, error: str = "", *, account_error: bool = False) -> None:
         with self._lock, self._db() as conn:
             current = self._get_private_locked(conn, access_token)
             if current is None:
@@ -302,6 +342,11 @@ class AccountStore:
                 quota = quota if quota_unknown else max(0, quota - 1)
                 if not quota_unknown and quota == 0:
                     status = LIMITED_STATUS
+                next_refresh_error = ""
+            elif account_error or is_account_health_error(error):
+                next_refresh_error = str(error or "")[:600]
+            else:
+                next_refresh_error = str(current.get("last_refresh_error") or "")
             conn.execute(
                 """
                 UPDATE accounts
@@ -309,7 +354,7 @@ class AccountStore:
                     last_used_at = ?, last_refresh_error = ?, updated_at = ?
                 WHERE access_token = ?
                 """,
-                (1 if success else 0, 0 if success else 1, quota, status, now_iso(), "" if success else str(error or "")[:600], now_iso(), access_token),
+                (1 if success else 0, 0 if success else 1, quota, status, now_iso(), next_refresh_error, now_iso(), access_token),
             )
             conn.commit()
 

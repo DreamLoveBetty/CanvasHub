@@ -85,9 +85,9 @@ class AccountPool:
             else:
                 self._inflight[token] = started_at_values[1:]
 
-    def mark_result(self, access_token: str, success: bool, error: str = "") -> None:
+    def mark_result(self, access_token: str, success: bool, error: str = "", *, account_error: bool = False) -> None:
         self.release(access_token)
-        self.store.record_result(access_token, success, error)
+        self.store.record_result(access_token, success, error, account_error=account_error)
 
     def stats(self) -> dict[str, Any]:
         with self._lock:

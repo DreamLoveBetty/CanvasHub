@@ -66,7 +66,7 @@ def _mark_image_limited(pool: AccountPool, access_token: str, error: ImageGenera
             },
         )
     finally:
-        pool.mark_result(access_token, False, message)
+        pool.mark_result(access_token, False, message, account_error=True)
 
 
 def _artifact_payload(path: Path, role: str) -> dict[str, Any]:

@@ -916,6 +916,46 @@ class ChatgptPoolIntegrationTest(unittest.TestCase):
                 self.assertEqual(task["status"], "succeeded")
                 send_mock.assert_not_called()
 
+    def test_explicit_account_pool_failure_raises_direct_pool_error_without_fallback_prefix(self):
+        from backend import server
+
+        statuses = []
+        pool_err = (
+            "ChatGPT account pool image generation failed: #1: image 1: "
+            "Image request was blocked by upstream moderation: conversation_id=conv-1; "
+            "detail=非常抱歉，生成的图片可能违反了我们的内容政策。"
+        )
+        with patch.object(
+            server, "update_task_status", side_effect=lambda *args, **kwargs: statuses.append((args, kwargs))
+        ), patch.object(server, "send_status_notification"), patch.object(
+            server, "_is_task_canceled", return_value=False
+        ), patch.object(
+            server, "get_chatgpt_pool_config", return_value={"enabled": True}
+        ), patch.object(
+            server, "generate_image_gpt_codex"
+        ) as codex, patch.object(
+            server,
+            "generate_image_gpt_pool",
+            return_value={"success": False, "error": pool_err, "error_code": "chatgpt_pool.failed"},
+        ):
+            with self.assertRaises(server.ChatgptPoolGenerationError) as caught:
+                server._generate_gpt_with_pool_fallback(
+                    "task_pool_mod",
+                    "raw prompt",
+                    "9:16",
+                    "1k",
+                    "high",
+                    prompt_mode="faithful",
+                    gpt_provider_route="chatgpt_pool",
+                )
+
+        self.assertFalse(codex.called)
+        self.assertEqual(str(caught.exception), pool_err)
+        self.assertNotIn("本地 provider 失败", str(caught.exception))
+        self.assertNotIn("已选择账号池", str(caught.exception))
+        status_texts = [call[0][2] for call in statuses if len(call[0]) >= 3]
+        self.assertFalse(any("切换账号池托底" in text for text in status_texts))
+
 
 if __name__ == "__main__":
     unittest.main()

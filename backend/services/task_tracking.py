@@ -91,7 +91,14 @@ def _classify_route_error(route, message=''):
         return 'no_image_output'
     if 'download url' in text or 'download_url' in text or 'artifact' in text:
         return 'artifact_download'
-    if 'refus' in text or 'violat' in text or '安全策略' in text:
+    if (
+        'refus' in text
+        or 'violat' in text
+        or '安全策略' in text
+        or 'moderation' in text
+        or '内容政策' in text
+        or 'safety_violations' in text
+    ):
         return 'model_refusal'
     if 'proxyerror' in text or 'unable to connect to proxy' in text or 'remote end closed connection' in text:
         return 'proxy'

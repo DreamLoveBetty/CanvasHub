@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import unittest
 
+from backend.generation_tracking import translate_generation_error
 from backend.provider_gpt_codex import _is_transient_provider_error
-from backend.server import _classify_route_error, _format_gpt_failure_error, _format_gpt_provider_error
+from backend.server import (
+    _classify_route_error,
+    _format_gpt_failure_error,
+    _format_gpt_pool_error,
+    _format_gpt_provider_error,
+)
 
 
 class GptErrorFormattingTest(unittest.TestCase):
@@ -82,6 +88,42 @@ class GptErrorFormattingTest(unittest.TestCase):
         self.assertIn("ChatGPT 账号池图片生成额度已用完", message)
         self.assertIn("2026-06-22", message)
         self.assertNotIn("生成等待超时", message)
+
+    def test_account_pool_moderation_error_formatting_and_translation(self) -> None:
+        raw_pool_error = (
+            "ChatGPT account pool image generation failed: #1: image 1: "
+            "Image request was blocked by upstream moderation: "
+            "conversation_id=6b12f8ed-2188-83e8-a567-3bb074d9f497; "
+            "detail=非常抱歉，生成的图片可能违反了我们的内容政策。如果你认为此判断有误，请重试或修改提示语。"
+        )
+
+        pool_msg = _format_gpt_pool_error(raw_pool_error)
+        self.assertIn("ChatGPT 账号池请求被上游内容审核拦截", pool_msg)
+        self.assertIn("非常抱歉，生成的图片可能违反了我们的内容政策", pool_msg)
+
+        combined_legacy = f"本地 provider 失败：已选择账号池 API 线路，跳过本地 Codex provider | 账号池托底失败：{raw_pool_error}"
+        failure_msg = _format_gpt_failure_error(combined_legacy)
+        self.assertEqual(failure_msg, pool_msg)
+        self.assertNotIn("已选择账号池 API 线路", failure_msg)
+
+        self.assertEqual(_classify_route_error("chatgpt_pool", raw_pool_error), "model_refusal")
+
+        info = translate_generation_error(raw_pool_error, provider="chatgpt_pool", route="chatgpt_pool")
+        self.assertEqual(info["error_category"], "safety")
+        self.assertEqual(info["error_code"], "chatgpt_pool.moderation_blocked")
+        self.assertIn("ChatGPT 账号池请求被上游内容审核拦截", info["display_error"])
+        self.assertIn("非常抱歉，生成的图片可能违反了我们的内容政策", info["display_error"])
+        self.assertIn("conversation_id=6b12f8ed-2188-83e8-a567-3bb074d9f497", info["raw_error"])
+
+        codex_info = translate_generation_error(
+            "CodexAPIError: moderation_blocked; safety_violations; request_id=req_abc",
+            provider="codex",
+            route="codex",
+        )
+        self.assertEqual(codex_info["error_category"], "safety")
+        self.assertIn("本地 GPT provider 请求被安全系统拒绝", codex_info["display_error"])
+        self.assertIn("req_abc", codex_info["display_error"])
+        self.assertNotIn("Google", codex_info["display_error"])
 
 
 if __name__ == "__main__":

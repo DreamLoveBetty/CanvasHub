@@ -133,7 +133,7 @@ def _mark_limited(pool: AccountPool, access_token: str, status: ImageGenerationS
             },
         )
     finally:
-        pool.mark_result(access_token, False, error)
+        pool.mark_result(access_token, False, error, account_error=True)
 
 
 def _exhausted_message_from_accounts(pool: AccountPool, limit_errors: list[str] | None = None) -> str:

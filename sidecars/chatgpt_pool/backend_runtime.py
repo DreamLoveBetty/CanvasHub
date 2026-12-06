@@ -52,7 +52,7 @@ def mark_verification_required(pool: AccountPool, access_token: str, error: str)
             },
         )
     finally:
-        pool.mark_result(access_token, False, message)
+        pool.mark_result(access_token, False, message, account_error=True)
 
 
 def verification_exhausted_message(pool: AccountPool, errors: list[str] | None = None) -> str:

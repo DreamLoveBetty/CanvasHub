@@ -304,14 +304,17 @@ def _generate_gpt_with_pool_fallback(
     if _is_task_canceled(task_id):
         return {"success": False, "canceled": True, "error": "canceled"}, 'canceled', primary_error
 
-    fallback_text = f'{provider_error_text}，切换账号池托底...'
-    update_task_status(task_id, 'fallback_running', fallback_text, stage='fallback_running')
-    if pool_error:
-        send_status_notification(task_id, f'{_format_gpt_pool_error(pool_error)}，切换账号池托底中...', '🛟')
+    if gpt_provider_route == 'chatgpt_pool':
+        failure_message = str(pool_error or 'ChatGPT 账号池生成失败')
     else:
-        send_status_notification(task_id, f'{provider_error_text}，切换账号池托底中...', '🛟')
+        fallback_text = f'{provider_error_text}，切换账号池托底...'
+        update_task_status(task_id, 'fallback_running', fallback_text, stage='fallback_running')
+        if pool_error:
+            send_status_notification(task_id, f'{_format_gpt_pool_error(pool_error)}，切换账号池托底中...', '🛟')
+        else:
+            send_status_notification(task_id, f'{provider_error_text}，切换账号池托底中...', '🛟')
 
-    failure_message = f"本地 provider 失败：{primary_error} | 账号池托底失败：{pool_error}"
+        failure_message = f"本地 provider 失败：{primary_error} | 账号池托底失败：{pool_error}"
     if isinstance(pool_result, dict):
         raise ChatgptPoolGenerationError(failure_message, pool_result)
     raise RuntimeError(failure_message)

@@ -106,6 +106,14 @@ def _moderation_detail_text(text: str) -> str:
     return ""
 
 
+def _extract_upstream_moderation_detail(text: str) -> str:
+    match = re.search(r"detail\s*=\s*([^|\r\n]+)", text, re.I)
+    if not match:
+        return ""
+    detail = match.group(1).strip().strip("\"'`").rstrip(";；").strip()
+    return _short(detail, 140)
+
+
 def _is_google_route(route: str, provider: str, task_type: str) -> bool:
     joined = " ".join(part for part in (route, provider, task_type) if part).lower()
     return "google" in joined or "gemini" in joined
@@ -181,7 +189,7 @@ def translate_generation_error(
         or "promptfeedback" in lower
         or "内容安全过滤" in text
         or "安全过滤" in text
-        or "safety" in lower and "moderation" in lower
+        or (_is_google_route(route, provider, task_type) and "safety" in lower and "moderation" in lower)
     ):
         detail = _moderation_detail_text(text)
         display = "Google 图像生成被安全策略拦截"
@@ -192,6 +200,38 @@ def translate_generation_error(
         code = "google.prohibited_content" if _is_google_route(route, provider, task_type) else _error_code(provider_key or "generation", "prohibited_content")
         return {
             "error_code": code,
+            "error_category": "safety",
+            "display_error": display,
+            "raw_error": text,
+        }
+
+    if (
+        "blocked by upstream moderation" in lower
+        or "moderation_blocked" in lower
+        or "safety_violations" in lower
+        or "rejected by the safety system" in lower
+        or "policy violation" in lower
+        or "违反了我们的内容政策" in text
+    ):
+        if "chatgpt_pool" in provider_key or "chatgpt account pool" in lower or "账号池" in text:
+            prefix = "ChatGPT 账号池请求被上游内容审核拦截"
+        elif "codex" in provider_key or "本地 provider" in text or "本地 gpt" in lower:
+            prefix = "本地 GPT provider 请求被安全系统拒绝"
+        else:
+            prefix = "图像生成请求被上游内容审核拦截"
+        detail = _extract_upstream_moderation_detail(text)
+        request_id = ""
+        match = re.search(r"(?:request_id=|request ID\s+)([A-Za-z0-9_-]+)", text, re.I)
+        if match:
+            request_id = match.group(1)
+        if detail:
+            display = f"{prefix}：{detail}"
+        elif request_id:
+            display = f"{prefix}（request_id: {request_id}），请调整提示词后重试"
+        else:
+            display = f"{prefix}，请调整提示词后重试"
+        return {
+            "error_code": _error_code(provider_key or "generation", "moderation_blocked"),
             "error_category": "safety",
             "display_error": display,
             "raw_error": text,

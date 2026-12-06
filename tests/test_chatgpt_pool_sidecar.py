@@ -1991,6 +1991,101 @@ class ChatgptPoolSidecarTest(unittest.TestCase):
         self.assertEqual(item, {"b64_json": "ok"})
         self.assertEqual((actual, requested, adapted), ("gpt-6", "gpt-5-5", True))
 
+    def test_task_moderation_error_does_not_pollute_account_last_refresh_error(self):
+        from sidecars.chatgpt_pool.account_pool import AccountPool
+        from sidecars.chatgpt_pool.account_store import is_account_health_error
+        from sidecars.chatgpt_pool.image_api import edit_image, generate_images
+        from sidecars.chatgpt_pool.openai_backend import ImageGenerationLimitError, ImageGenerationStatus, VerificationRequiredError
+
+        moderation_err = (
+            "Image request was blocked by upstream moderation: conversation_id=conv-123; "
+            "detail=非常抱歉，生成的图片可能违反了我们的内容政策。"
+        )
+        self.assertFalse(is_account_health_error(moderation_err))
+        self.assertTrue(is_account_health_error("HTTP 401 unauthorized"))
+        self.assertTrue(is_account_health_error("账号需要浏览器验证"))
+
+        store = self.make_store()
+        store.upsert_accounts([{"access_token": "tok-mod", "email": "mod@example.com", "quota": 3}])
+        pool = AccountPool(store, max_concurrency=1)
+
+        class ModerationBackend:
+            def __init__(self, access_token):
+                self.access_token = access_token
+
+            def generate_image(self, prompt, model, size, quality):
+                raise RuntimeError(moderation_err)
+
+            def edit_image(self, prompt, images, model, size, quality, mask=None):
+                raise RuntimeError(moderation_err)
+
+        with self.assertRaises(RuntimeError):
+            generate_images(
+                {"prompt": "draw", "model": "gpt-image-2", "n": 1, "response_format": "b64_json"},
+                pool,
+                backend_factory=ModerationBackend,
+            )
+
+        acct = store.public_account("tok-mod")
+        self.assertEqual(acct["fail"], 1)
+        self.assertEqual(acct["status"], "正常")
+        self.assertEqual(acct["last_refresh_error"], "")
+
+        # Existing real refresh error must not be overwritten by a task-level moderation failure.
+        store.record_refresh_error("tok-mod", "previous AT refresh warning")
+        with self.assertRaises(RuntimeError):
+            edit_image(
+                {
+                    "prompt": "edit",
+                    "image": base64.b64encode(b"img").decode("ascii"),
+                    "model": "gpt-image-2",
+                    "response_format": "b64_json",
+                },
+                pool,
+                backend_factory=ModerationBackend,
+            )
+        self.assertEqual(store.public_account("tok-mod")["last_refresh_error"], "previous AT refresh warning")
+
+        # Account-health failures (verification / quota limit / 401) still surface in last_refresh_error.
+        class VerifyBackend:
+            def __init__(self, access_token):
+                self.access_token = access_token
+
+            def generate_image(self, prompt, model, size, quality):
+                raise VerificationRequiredError("verification required", challenges=["turnstile"])
+
+        with self.assertRaises(RuntimeError):
+            generate_images(
+                {"prompt": "draw", "model": "gpt-image-2", "n": 1, "response_format": "b64_json"},
+                pool,
+                backend_factory=VerifyBackend,
+            )
+        verify_acct = store.public_account("tok-mod")
+        self.assertEqual(verify_acct["status"], "需要验证")
+        self.assertIn("turnstile", verify_acct["last_refresh_error"].lower())
+
+        store.upsert_accounts([{"access_token": "tok-lim", "email": "lim@example.com", "quota": 2}])
+
+        class LimitBackend:
+            def __init__(self, access_token):
+                self.access_token = access_token
+
+            def generate_image(self, prompt, model, size, quality):
+                raise ImageGenerationLimitError(
+                    status=ImageGenerationStatus(available=False, title="额度已满", reset_after="2026-12-05T10:00:00Z"),
+                    message="limit",
+                )
+
+        with self.assertRaises(RuntimeError):
+            generate_images(
+                {"prompt": "draw", "model": "gpt-image-2", "n": 1, "response_format": "b64_json"},
+                pool,
+                backend_factory=LimitBackend,
+            )
+        lim_acct = store.public_account("tok-lim")
+        self.assertEqual(lim_acct["status"], "限流")
+        self.assertIn("额度已满", lim_acct["last_refresh_error"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -124,6 +124,20 @@ def _format_gpt_pool_error(error, *, _first_user_error_line, datetime, re):
     if 'no available image quota' in lower_text:
         return 'ChatGPT 账号池没有可用账号或额度'
     if (
+        'blocked by upstream moderation' in lower_text
+        or 'moderation_blocked' in lower_text
+        or 'safety_violations' in lower_text
+        or 'rejected by the safety system' in lower_text
+        or 'policy violation' in lower_text
+        or '违反了我们的内容政策' in text
+    ):
+        match = re.search(r'detail\s*=\s*([^|\r\n]+)', text, re.I)
+        if match:
+            detail = ' '.join(match.group(1).split()).strip().strip('"\'`').rstrip(';；').strip()[:140]
+            if detail:
+                return f'ChatGPT 账号池请求被上游内容审核拦截：{detail}'
+        return 'ChatGPT 账号池请求被上游内容审核拦截，请调整提示词后重试'
+    if (
         'finished without image output' in lower_text
         or 'did not return any images' in lower_text
         or 'upstream did not return image output' in lower_text
@@ -162,6 +176,8 @@ def _format_gpt_failure_error(error, *, _first_user_error_line, _format_gpt_pool
             parts[0].strip(),
             flags=re.I,
         )
+        if provider_part.startswith('已选择账号池 API 线路'):
+            return _format_gpt_pool_error(parts[1])
         return f'{_format_gpt_provider_error(provider_part)}；{_format_gpt_pool_error(parts[1])}'
 
     if '本地 provider 失败' in text or '本地 GPT provider' in text:
@@ -172,6 +188,9 @@ def _format_gpt_failure_error(error, *, _first_user_error_line, _format_gpt_pool
             flags=re.I,
         )
         return _format_gpt_provider_error(provider_part)
+
+    if 'chatgpt account pool' in text.lower() or 'chatgpt 账号池' in text.lower():
+        return _format_gpt_pool_error(text)
 
     summary = _first_user_error_line(text)
     return summary[:180] if summary else 'GPT 生成失败'
