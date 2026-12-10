@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-labelledby="ch-logo-title ch-logo-desc">
+  <title id="ch-logo-title">CanvasHub</title>
+  <desc id="ch-logo-desc">CanvasHub Frame Flash mark: an open rounded-square canvas frame broken at the upper-right portal as an inner spark launches an ember and erupts into a vermilion-amber four-point flash.</desc>
+  <defs>
+    <linearGradient id="ch-tile" x1="60" y1="4" x2="60" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2D2D2B"/>
+      <stop offset="100%" stop-color="#171715"/>
+    </linearGradient>
+    <linearGradient id="ch-spark" x1="56" y1="62" x2="106" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF4D36"/>
+      <stop offset="100%" stop-color="#FFA042"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="112" height="112" rx="26" fill="url(#ch-tile)" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+  <g transform="translate(7.0, 12.1) scale(0.84)">
+    <path d="M 50 34 H 35 A 15 15 0 0 0 20 49 V 85 A 15 15 0 0 0 35 100 H 71 A 15 15 0 0 0 86 85 V 70" fill="none" stroke="#F5F5F2" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 49 60 Q 49 71 60 71 Q 49 71 49 82 Q 49 71 38 71 Q 49 71 49 60 Z" fill="#F5F5F2"/>
+    <circle cx="65.5" cy="54.5" r="4.2" fill="url(#ch-spark)"/>
+    <path d="M 83 14 Q 83 37 106 37 Q 83 37 83 60 Q 83 37 60 37 Q 83 37 83 14 Z" fill="url(#ch-spark)"/>
+  </g>
+</svg>
