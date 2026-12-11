@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import io
 import logging
+import re
 import time
 from .errors import WebError
 from .accounts import apply_cookie_records, require_identity, discover_accounts
@@ -12,6 +13,29 @@ from .images import download_generated_image
 from .download_diagnostics import DownloadDiagnostics
 
 logger = logging.getLogger(__name__)
+_SAFE_UPSTREAM_MODEL_RE = re.compile(r'^[A-Za-z0-9 ._+-]{1,40}$')
+
+
+def _select_image_model(client):
+    """Select an available dynamic Gemini 4 model (prefer Hydrogen mode 1, then Auto mode 6)."""
+    list_models = getattr(client, 'list_models', None)
+    if not callable(list_models):
+        return None
+    try:
+        models = list_models() or []
+    except Exception:
+        return None
+    available = [
+        m for m in models
+        if getattr(m, 'is_available', True) and getattr(m, 'model_id', '')
+    ]
+    if not available:
+        return None
+    for target_num in (1, 6):
+        matched = next((m for m in available if getattr(m, 'model_number', None) == target_num), None)
+        if matched is not None:
+            return matched
+    return available[0]
 
 
 def _safe_generation_error_details(phase, error):
@@ -37,18 +61,47 @@ def _safe_generation_error_details(phase, error):
         details['transport_code'] = transport_code
     if getattr(error, 'image_tool_started', False) is True:
         details['image_tool_started'] = True
+    upstream_model = getattr(error, 'upstream_model', None)
+    if isinstance(upstream_model, str):
+        cleaned_model = upstream_model.strip()
+        if _SAFE_UPSTREAM_MODEL_RE.fullmatch(cleaned_model):
+            details['upstream_model'] = cleaned_model
+    if getattr(error, 'failure_reply_flag', False) is True:
+        details['failure_reply_flag'] = True
     return details
 
 
 
-def _no_image_details(output):
+_REFUSAL_BOILERPLATE_MARKERS = (
+    '我只是一个语言模型',
+    '没法帮到你',
+    '无法为你生成',
+    '无法生成这张图片',
+    '无法处理该请求',
+    '不能生成',
+    "i'm a text-based ai",
+    'i am a text-based ai',
+    'just a language model',
+    "can't help with that",
+    'cannot help with that',
+    'unable to generate',
+)
+
+
+def _has_refusal_boilerplate(text: str) -> bool:
+    """Detect fixed generic refusal templates without retaining model text."""
+    lower = (text or '').casefold()
+    return bool(lower) and any(marker in lower for marker in _REFUSAL_BOILERPLATE_MARKERS)
+
+
+def _no_image_details(output, *, reference_count=None):
     """Credential-free structure counts for a successful reply with no generated image."""
     candidates = list(getattr(output, 'candidates', None) or [])
     chosen = getattr(output, 'chosen', 0) or 0
     selected = candidates[chosen] if 0 <= chosen < len(candidates) else (candidates[0] if candidates else None)
     text = getattr(selected, 'text', '') or ''
     thoughts = getattr(selected, 'thoughts', '') or ''
-    return {
+    details = {
         'candidate_count': len(candidates),
         'chosen': chosen,
         'text_len': len(text),
@@ -57,7 +110,18 @@ def _no_image_details(output):
         'generated_image_count': len(getattr(selected, 'generated_images', None) or []),
         'video_count': len(getattr(selected, 'generated_videos', None) or []),
         'media_count': len(getattr(selected, 'generated_media', None) or []),
+        'refusal_boilerplate': _has_refusal_boilerplate(text),
     }
+    if type(reference_count) is int and reference_count >= 0:
+        details['reference_count'] = reference_count
+    upstream_model = getattr(output, '_upstream_model', None)
+    if isinstance(upstream_model, str):
+        cleaned_model = upstream_model.strip()
+        if _SAFE_UPSTREAM_MODEL_RE.fullmatch(cleaned_model):
+            details['upstream_model'] = cleaned_model
+    if getattr(output, '_failure_reply_flag', False) is True:
+        details['failure_reply_flag'] = True
+    return details
 
 
 class GeminiWebUpstream:
@@ -168,6 +232,12 @@ class GeminiWebUpstream:
         from .vendor.gemini_webapi.exceptions import AuthError, UsageLimitExceeded, TemporarilyBlocked
         from .vendor.gemini_webapi.types import GeneratedImage
         client = self.sessions[account_id]['client']
+        selected_model = _select_image_model(client)
+        selected_label = (
+            getattr(selected_model, 'model_name', '')
+            or getattr(selected_model, 'display_name', '')
+            or 'unspecified'
+        )
         files = []
         trace = None
         phase = 'prepare_inputs'
@@ -187,17 +257,26 @@ class GeminiWebUpstream:
                       + '\n\nGenerate an image. Return the original image.')
             phase = 'generate_content'
             async with asyncio.timeout(self.settings.timeout):
-                output = await client.generate_content(
-                    prompt,
-                    files=files or None,
-                    pro_image=True,
-                    temporary=True,
-                    aspect_ratio=ratio,
-                )
+                gen_kwargs = {
+                    'files': files or None,
+                    'pro_image': True,
+                    'temporary': True,
+                    'aspect_ratio': ratio,
+                }
+                if selected_model is not None:
+                    gen_kwargs['model'] = selected_model
+                output = await client.generate_content(prompt, **gen_kwargs)
                 images = [image for image in output.images if isinstance(image, GeneratedImage)]
                 if not images:
-                    raise WebError('Gemini Web 未返回图片，未重新提交', 502, 'web_no_image',
-                                  details=_no_image_details(output))
+                    details = _no_image_details(output, reference_count=len(files))
+                    logger.warning('gemini web generate no image: %s', details)
+                    if details['refusal_boilerplate']:
+                        message = 'Gemini Web 未返回图片（上游返回了拒答文本，可能触发安全/内容过滤，未重新提交）'
+                    elif details['text_len'] > 0 or details['thoughts_len'] > 0:
+                        message = 'Gemini Web 未返回图片（仅返回文本/思考过程，未重新提交）'
+                    else:
+                        message = 'Gemini Web 未返回图片，未重新提交'
+                    raise WebError(message, 502, 'web_no_image', details=details)
                 if cancelled and cancelled.is_set():
                     raise WebError('任务已取消，未重新提交', 499, 'cancelled')
                 trace = self.download_diagnostics.begin(account_id, images[0], ratio=ratio, size=size,
@@ -214,12 +293,26 @@ class GeminiWebUpstream:
             raise WebError('Web 登录态已失效，未重新提交', 401, 'web_auth_expired') from None
         except (UsageLimitExceeded, TemporarilyBlocked) as error:
             details = _safe_generation_error_details(phase, error)
-            logger.warning('gemini web generate failed: %s', details)
+            raw_frames = getattr(error, 'frames_seen', None)
+            frames_seen = raw_frames if (type(raw_frames) is int and 0 <= raw_frames <= 100000) else 0
+            logger.warning(
+                'gemini web generate failed: %s (frames=%d selected_model=%s)',
+                details,
+                frames_seen,
+                selected_label,
+            )
             raise WebError('Gemini Web 当前限额，账号已进入冷却；未重新提交', 429, 'web_quota_exhausted',
                            details=details) from None
         except Exception as error:
             details = _safe_generation_error_details(phase, error)
-            logger.warning('gemini web generate failed: %s', details)
+            raw_frames = getattr(error, 'frames_seen', None)
+            frames_seen = raw_frames if (type(raw_frames) is int and 0 <= raw_frames <= 100000) else 0
+            logger.warning(
+                'gemini web generate failed: %s (frames=%d selected_model=%s)',
+                details,
+                frames_seen,
+                selected_label,
+            )
             if details.get('api_error_code') == 1155:
                 if details.get('image_tool_started') and files:
                     raise WebError(

@@ -16,6 +16,7 @@ from backend.api_client import (
     _uses_openai_chat_endpoint,
 )
 import requests
+from backend.gemini_image_response import GeminiImageResponse
 from backend.generation_tracking import translate_generation_error
 from sidecars.google_pool.errors import GoogleError
 from sidecars.google_pool.upstream import GoogleUpstream
@@ -284,6 +285,89 @@ class GoogleApiErrorFormattingTest(unittest.TestCase):
         )
         self.assertEqual(info["error_code"], "google_web.no_image")
         self.assertEqual(info["error_category"], "output")
+
+    def test_gemini_web_1155_preserves_generation_rejection_instead_of_rate_limit(self) -> None:
+        ref_1155 = (
+            "Gemini Web 在图片生成阶段拒绝了该请求（错误码 1155）："
+            "可能因参考图触发网页端生图审核、代理 IP 风控或瞬时限流；"
+            "建议更换参考图、切换线路或稍后重试（未重新提交）"
+        )
+        for raw in (ref_1155, f"Google 流式接口错误：{ref_1155}"):
+            info = translate_generation_error(
+                raw,
+                provider="google_web",
+                route="google_web_edit",
+                task_type="google-edit",
+                stage="failed",
+                exception_name="ValueError",
+            )
+            self.assertEqual(info["error_code"], "google_web.upstream_rejected")
+            self.assertEqual(info["error_category"], "upstream")
+            self.assertIn("图片生成阶段拒绝", info["display_error"])
+            self.assertIn("1155", info["display_error"])
+            self.assertNotEqual(
+                info["display_error"],
+                "Gemini Web 账号池账号被限流了，可稍后重试或停用该账号",
+            )
+            self.assertEqual(info["raw_error"], raw)
+
+        early_1155 = (
+            "Google 流式接口错误：Gemini Web 上游拒绝请求或触发频率限制（错误码 1155），"
+            "账号已进入冷却；未重新提交"
+        )
+        early_info = translate_generation_error(
+            early_1155,
+            provider="google_web",
+            route="google_web_edit",
+            task_type="google-edit",
+            stage="failed",
+        )
+        self.assertEqual(early_info["error_code"], "google_web.upstream_rejected")
+        self.assertEqual(early_info["error_category"], "upstream")
+        self.assertIn("1155", early_info["display_error"])
+
+    def test_gemini_web_no_image_details_propagate_end_to_end_without_secret_leak(self) -> None:
+        import json as _json
+
+        payload = {
+            "error": "Gemini Web 未返回图片（上游返回了拒答文本，可能触发安全/内容过滤，未重新提交）",
+            "error_code": "web_no_image",
+            "details": {
+                "candidate_count": 1,
+                "chosen": 0,
+                "text_len": 31,
+                "thoughts_len": 4576,
+                "web_image_count": 0,
+                "generated_image_count": 0,
+                "reference_count": 1,
+                "refusal_boilerplate": True,
+                "secret": "LEAK-ME",
+            },
+        }
+        decoder = GeminiImageResponse()
+        chunk = ("data: " + _json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8")
+        with self.assertRaises(ValueError) as caught:
+            decoder.feed(chunk)
+        raw_err = str(caught.exception)
+        self.assertIn("[candidates=1, text_len=31, thoughts_len=4576, web_img=0, gen_img=0, ref=1, refusal=1]", raw_err)
+        self.assertNotIn("LEAK-ME", raw_err)
+
+        info = translate_generation_error(
+            raw_err,
+            provider="google_web",
+            route="google_web_edit",
+            task_type="google-edit",
+            stage="failed",
+            exception_name="ValueError",
+        )
+        self.assertEqual(info["error_code"], "google_web.no_image")
+        self.assertEqual(info["error_category"], "output")
+        self.assertIn("未返回图片", info["display_error"])
+        self.assertIn("拒答文本", info["display_error"])
+        self.assertNotIn("[candidates=", info["display_error"])
+        self.assertIn("[candidates=1, text_len=31, thoughts_len=4576, web_img=0, gen_img=0, ref=1, refusal=1]", info["raw_error"])
+        self.assertNotIn("LEAK-ME", info["display_error"])
+        self.assertNotIn("LEAK-ME", info["raw_error"])
 
     def test_generation_error_translation_maps_third_party_ssl_eof(self) -> None:
         info = translate_generation_error(

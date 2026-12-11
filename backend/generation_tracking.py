@@ -403,6 +403,7 @@ def translate_generation_error(
 
     if "未返回图片" in text or "未返回有效图片" in text:
         display = _first_meaningful_line(text) or "模型没有返回可用图片数据，请稍后重试"
+        display = re.sub(r"\s*\[[a-z0-9_=,\s]+\]\s*$", "", display).strip() or "模型没有返回可用图片数据，请稍后重试"
         return {
             "error_code": _error_code(provider_key or "generation", "no_image"),
             "error_category": "output",
@@ -430,6 +431,20 @@ def translate_generation_error(
         display = f"上游临时错误{request_id}"
         return {
             "error_code": _error_code(provider_key or "generation", "server_error"),
+            "error_category": "upstream",
+            "display_error": display,
+            "raw_error": text,
+        }
+
+    if provider_key.startswith("google_web") and (
+        "错误码 1155" in text
+        or "code 1155" in lower
+        or ("1155" in text and ("gemini web" in lower or "图片生成阶段拒绝" in text or "上游拒绝请求" in text))
+    ):
+        cleaned = re.sub(r"^Google\s*流式接口错误[：:]\s*", "", _first_meaningful_line(text) or text).strip()
+        display = _short(cleaned, 180) if cleaned else "Gemini Web 上游拒绝请求（错误码 1155），未重新提交"
+        return {
+            "error_code": _error_code(provider_key, "upstream_rejected"),
             "error_category": "upstream",
             "display_error": display,
             "raw_error": text,

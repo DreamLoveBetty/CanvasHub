@@ -58,7 +58,11 @@ No extra listener, process or supervisor; OAuth/GPT stores and scheduling are un
   non-default `authuser`. RPC account selection alone does not select the CDN
   account: omitting it makes a non-default image's final signed hop return 403.
   Existing signature/query escaping is preserved, and returned redirect/pointer
-  URLs pass through unchanged. No cross-account download retries or forced headers.
+  URLs pass through unchanged. Transient transport errors (`7`, `28`, `35`, `52`,
+  `55`, `56`) during original download perform bounded GET retries (up to 2) on a
+  fresh connection (with HTTP/1.1 fallback on the second retry) without replaying
+  `c8o8Fe` or generation before falling back to preview. No cross-account
+  download retries or forced headers.
 - `download_diagnostics.py`: local image-locator checkpoints and sanitized download
   events, not another service/store of credentials or an HTTP API. Checkpoints are
   created before original lookup/GET under the Web DB's sibling

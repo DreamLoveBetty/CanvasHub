@@ -1,7 +1,9 @@
 import asyncio
 import codecs
+import hashlib
 import io
 import random
+import re
 import time
 import secrets
 import uuid
@@ -20,6 +22,7 @@ from .constants import (
     ErrorCode,
     GRPC,
     Headers,
+    INNER_REQ_SLOTS,
     Model,
     TEMPORARY_CHAT_FLAG_INDEX,
     STREAMING_FLAG_INDEX,
@@ -55,6 +58,7 @@ from .types import (
     WebImage,
 )
 from .utils import (
+    build_file_entry,
     extract_deep_research_plan,
     extract_json_from_response,
     get_access_token,
@@ -70,6 +74,41 @@ from .utils import (
 )
 
 _SUPPORTED_IMAGE_ASPECT_RATIOS = ("1:1", "9:16", "16:9", "3:4", "4:3", "2:3", "21:9", "1:8", "8:1")
+_UPSTREAM_MODEL_RE = re.compile(r'"[0-9a-f]{16}",\s*null,\s*null,\s*"([A-Za-z0-9 ._+-]{1,40})"')
+
+
+def _extract_upstream_model(inner_json_str: str) -> str:
+    if not inner_json_str:
+        return ""
+    matches = _UPSTREAM_MODEL_RE.findall(inner_json_str)
+    return matches[-1].strip() if matches else ""
+
+
+def _build_sapisidhash(cookies) -> str | None:
+    sapisid = ""
+    jar = getattr(cookies, "jar", None)
+    if jar is not None:
+        for cookie in jar:
+            if getattr(cookie, "name", None) != "SAPISID":
+                continue
+            expired = getattr(cookie, "is_expired", None)
+            if callable(expired) and expired():
+                continue
+            domain = str(getattr(cookie, "domain", "") or "").lstrip(".").lower()
+            val = str(getattr(cookie, "value", "") or "")
+            if val and (not domain or domain == "google.com" or domain.endswith(".google.com")):
+                sapisid = val
+                if domain == "google.com":
+                    break
+    if not sapisid and hasattr(cookies, "get"):
+        val = cookies.get("SAPISID")
+        if isinstance(val, str):
+            sapisid = val
+    if not sapisid:
+        return None
+    ts = int(time.time())
+    digest = hashlib.sha1(f"{ts} {sapisid} https://gemini.google.com".encode("utf-8")).hexdigest()
+    return f"SAPISIDHASH {ts}_{digest}"
 
 
 class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
@@ -125,6 +164,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         "kwargs",
         "on_bootstrap",  # CanvasHub: active-session identity, no extra request.
         "authuser",  # Explicit Google account within the selected Cookie session.
+        "client_pctx",
     ]
 
     def __init__(
@@ -144,6 +184,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
         self.session_id: str | None = None
         self.language: str | None = None
         self.push_id: str | None = None
+        self.client_pctx: str = ""
         self.account_status: AccountStatus = AccountStatus.AVAILABLE
         self.timeout: float = 450
         self.auto_close: bool = False
@@ -258,6 +299,7 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                 self.session_id = session_id
                 self.language = language or "en"
                 self.push_id = push_id or "feeds/mcudyrk2a4khkz"
+                self.client_pctx = str(getattr(session, "_gemini_client_pctx", "") or "")
                 self._running = True
                 self._reqid = random.randint(10000, 99999)
 
@@ -441,27 +483,22 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                 id_name_mapping = AvailableModel.build_model_id_name_mapping()
 
                 for model_data in models_list:
-                    if isinstance(model_data, list):
-                        model_id = get_nested_value(model_data, [0], "")
-                        display_name = get_nested_value(model_data, [1], "")
-                        description = get_nested_value(model_data, [2], "")
-
-                        if model_id and display_name:
-                            is_model_available = True
-                            if self.account_status == AccountStatus.UNAUTHENTICATED:
-                                if model_id != Model.BASIC_FLASH.model_id:
-                                    is_model_available = False
-
-                            model = AvailableModel(
-                                model_id=model_id,
-                                model_name=id_name_mapping.get(model_id, ""),
-                                display_name=display_name,
-                                description=description,
-                                capacity=capacity,
-                                capacity_field=capacity_field,
-                                is_available=is_model_available,
-                            )
-                            self._model_registry[model_id] = model
+                    if not isinstance(model_data, list):
+                        continue
+                    raw_id = get_nested_value(model_data, [0], "")
+                    is_model_available = True
+                    if self.account_status == AccountStatus.UNAUTHENTICATED:
+                        if raw_id != Model.BASIC_FLASH.model_id:
+                            is_model_available = False
+                    model = AvailableModel.from_rpc(
+                        model_data,
+                        capacity=capacity,
+                        capacity_field=capacity_field,
+                        is_available=is_model_available,
+                        id_name_mapping=id_name_mapping,
+                    )
+                    if model is not None:
+                        self._model_registry[model.model_id] = model
 
                 return
 
@@ -619,12 +656,13 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                         push_id=self.push_id,
                         verbose=self.verbose,
                         authuser=self.authuser,
+                        client_pctx=self.client_pctx,
                     )
                     for file in files
                 )
             )
             file_data = [
-                [[url], parse_file_name(file)]
+                build_file_entry(url, file)
                 for url, file in zip(uploaded_urls, files)
             ]
 
@@ -749,12 +787,13 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                         push_id=self.push_id,
                         verbose=self.verbose,
                         authuser=self.authuser,
+                        client_pctx=self.client_pctx,
                     )
                     for file in files
                 )
             )
             file_data = [
-                [[url], parse_file_name(file)]
+                build_file_entry(url, file)
                 for url, file in zip(uploaded_urls, files)
             ]
 
@@ -874,14 +913,14 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
 
         while True:
             try:
-                inner_req_list: list[Any] = [None] * (81 if pro_image else 69)
+                inner_req_list: list[Any] = [None] * INNER_REQ_SLOTS
                 inner_req_list[0] = message_content
                 inner_req_list[1] = [self.language]
                 inner_req_list[2] = chat.metadata if chat else DEFAULT_METADATA
                 if deep_research:
                     inner_req_list[3] = "!" + secrets.token_urlsafe(2600)
                     inner_req_list[4] = uuid.uuid4().hex
-                inner_req_list[6] = [1]
+                inner_req_list[6] = [0]
                 inner_req_list[STREAMING_FLAG_INDEX] = 1
                 inner_req_list[10] = 1
                 inner_req_list[11] = 0
@@ -901,24 +940,62 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                     inner_req_list[54] = [[[[[1]]]]]
                     inner_req_list[55] = [[1]]
                 inner_req_list[61] = []
-                inner_req_list[68] = 1 if pro_image else 2
+
+                model_headers = dict(model.model_header) if model else {}
+                has_model_header = MODEL_HEADER_KEY in model_headers
+                model_number = 1
+                thinking = 1
+                if has_model_header:
+                    try:
+                        hdr = json.loads(model_headers[MODEL_HEADER_KEY])
+                        if isinstance(hdr, list):
+                            if len(hdr) > 14 and type(hdr[14]) is int:
+                                model_number = hdr[14]
+                            while len(hdr) < 17:
+                                hdr.append(None)
+                            hdr[8] = [4, 5, 6, 8]
+                            hdr[14] = model_number
+                            hdr[15] = thinking
+                            hdr[16] = str(uuid.uuid4())
+                            model_headers[MODEL_HEADER_KEY] = json.dumps(hdr).decode("utf-8")
+                    except Exception:
+                        pass
+
+                inner_req_list[68] = 1 if (pro_image or has_model_header) else 2
 
                 if pro_image:
                     if not deep_research:
                         inner_req_list[TOOL_FLAG_INDEX] = IMAGE_GENERATION_TOOL_FLAG
-                    inner_req_list[79] = 1
-                    inner_req_list[80] = 1
+                    inner_req_list[79] = model_number
+                    inner_req_list[80] = thinking
+                elif has_model_header:
+                    inner_req_list[79] = model_number
+                    inner_req_list[80] = thinking
+
+                inner_req_list[91] = 0
+                inner_req_list[96] = 0
 
                 uuid_val = str(uuid.uuid4()).upper()
 
                 inner_req_list[59] = uuid_val
 
+                referer = (
+                    f"https://gemini.google.com/u/{self.authuser}/app"
+                    if self.authuser > 0
+                    else "https://gemini.google.com/app"
+                )
                 request_headers = {
                     **Headers.GEMINI.value,
-                    **model.model_header,
+                    "Referer": referer,
+                    **Headers.GEMINI_EXT.value,
+                    **model_headers,
+                    "X-Goog-AuthUser": str(self.authuser),
                     "x-goog-ext-525005358-jspb": f'["{uuid_val}",1]',
                     **Headers.SAME_DOMAIN.value,
                 }
+                sapisidhash = _build_sapisidhash(self.cookies)
+                if sapisidhash:
+                    request_headers["Authorization"] = sapisidhash
 
                 request_data = {
                     "at": self.access_token,
@@ -962,14 +1039,18 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                     has_candidates = False
                     is_completed = False  # Check if this conversation turn has been fully answered.
                     is_final_chunk = False  # Check if this turn is saved to history and marked complete or still pending (e.g., video generation).
+                    frames_seen = 0
+                    upstream_model = ""
+                    failure_reply_flag = False
                     cid = chat.cid if chat else ""
                     rid = chat.rid if chat else ""
 
                     async def _process_parts(
                         parts: list[Any],
                     ) -> AsyncGenerator[ModelOutput, None]:
-                        nonlocal is_thinking, is_queueing, image_tool_started, has_candidates, is_completed, is_final_chunk, cid, rid
+                        nonlocal is_thinking, is_queueing, image_tool_started, has_candidates, is_completed, is_final_chunk, frames_seen, upstream_model, failure_reply_flag, cid, rid
                         for part in parts:
+                            frames_seen += 1
                             # Check for fatal error codes
                             error_code = get_nested_value(part, [5, 2, 0, 1, 0])
                             if error_code:
@@ -1012,6 +1093,11 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                                     err.api_error_code = error_code
                                 if image_tool_started:
                                     err.image_tool_started = True
+                                err.frames_seen = frames_seen
+                                if upstream_model:
+                                    err.upstream_model = upstream_model
+                                if failure_reply_flag:
+                                    err.failure_reply_flag = True
                                 raise err
 
                             # Check for queueing status
@@ -1026,8 +1112,13 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
 
                             inner_json_str = get_nested_value(part, [2])
                             if inner_json_str:
+                                found_model = _extract_upstream_model(inner_json_str)
+                                if found_model:
+                                    upstream_model = found_model
                                 try:
                                     part_json = json.loads(inner_json_str)
+                                    if isinstance(part_json, list) and len(part_json) > 31 and bool(part_json[31]):
+                                        failure_reply_flag = True
                                     m_data = get_nested_value(part_json, [1])
                                     if m_data:
                                         _new_cid = get_nested_value(m_data, [0])
@@ -1249,10 +1340,14 @@ class GeminiClient(ChatMixin, GemMixin, ResearchMixin):
                                         if output_candidates:
                                             is_thinking = False
                                             is_queueing = False
-                                            yield ModelOutput(
+                                            out = ModelOutput(
                                                 metadata=[cid, rid],
                                                 candidates=output_candidates,
                                             )
+                                            out._upstream_model = upstream_model
+                                            out._failure_reply_flag = failure_reply_flag
+                                            out._frames_seen = frames_seen
+                                            yield out
                                 except json.JSONDecodeError:
                                     continue
 

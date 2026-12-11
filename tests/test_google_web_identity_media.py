@@ -195,8 +195,95 @@ class WebIdentityMediaTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(part['data'] for part in uploaded_parts),
                          sorted([self.preview, jpeg.getvalue()]))
         self.assertEqual(len(request_files), 1)
-        self.assertEqual(sorted(name for _url, name in request_files[0]), ['reference.jpg', 'reference.png'])
-        self.assertTrue(all(not name.endswith('.txt') for _url, name in request_files[0]))
+        self.assertEqual(len(request_files[0]), 2)
+        for entry in request_files[0]:
+            self.assertEqual(len(entry), 9)
+            self.assertEqual(entry[2:8], [None] * 6)
+            self.assertEqual(entry[8], [0])
+        by_name = {entry[1]: entry[0] for entry in request_files[0]}
+        self.assertEqual(sorted(by_name), ['reference.jpg', 'reference.png'])
+        self.assertEqual(by_name['reference.png'][1:], [1, None, 'image/png'])
+        self.assertEqual(by_name['reference.jpg'][1:], [1, None, 'image/jpeg'])
+        self.assertTrue(all(not entry[1].endswith('.txt') for entry in request_files[0]))
+
+    async def test_resumable_upload_uses_pctx_authuser_and_rejects_untrusted_upload_url(self):
+        import importlib
+        upload_module = importlib.import_module('sidecars.google_web.vendor.gemini_webapi.utils.upload_file')
+        from sidecars.google_web.vendor.gemini_webapi.constants import Endpoint
+        from sidecars.google_web.vendor.gemini_webapi.utils.get_access_token import get_access_token
+
+        from curl_cffi.requests import Cookies
+        bootstrap_html = '{"SNlM0e":"tok-1","cfb2h":"bl-1","FdrFJe":"sid-1","TuX5cc":"en","qKIAYe":"push-1","Ylro7b":"pctx-secret-1"}'
+        fake_session = SimpleNamespace(
+            cookies=Cookies(),
+            get=AsyncMock(return_value=SimpleNamespace(
+                status_code=200,
+                url='https://gemini.google.com/app',
+                text=bootstrap_html,
+                raise_for_status=lambda: None,
+            )),
+            close=AsyncMock(),
+        )
+        with patch('sidecars.google_web.vendor.gemini_webapi.utils.get_access_token.AsyncSession', return_value=fake_session):
+            token, _bl, _sid, _lang, push_id, sess = await get_access_token({'__Secure-1PSID': 'p'}, authuser=2)
+        self.assertEqual(token, 'tok-1')
+        self.assertEqual(push_id, 'push-1')
+        self.assertEqual(getattr(sess, '_gemini_client_pctx', ''), 'pctx-secret-1')
+
+        # 1. Valid two-step resumable upload with authuser=2 & X-Client-Pctx
+        posts = []
+        async def post_resumable(url, **kwargs):
+            posts.append((str(url), kwargs))
+            if kwargs.get('headers', {}).get('X-Goog-Upload-Command') == 'start':
+                return Reply(b'', status=200, headers={'X-Goog-Upload-URL': 'https://push.clients6.google.com/upload/session-xyz'})
+            return Reply(b'/contrib_service/ttl_1d/resumable-99', status=200)
+
+        stream = io.BytesIO(self.preview)
+        stream.name = 'portrait.png'
+        self.http.post = post_resumable
+        ref = await upload_module.upload_file(
+            stream,
+            client=self.http,
+            push_id='push-1',
+            authuser=2,
+            client_pctx='pctx-secret-1',
+        )
+        self.assertEqual(ref, '/contrib_service/ttl_1d/resumable-99')
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(posts[0][0], Endpoint.UPLOAD_RESUMABLE)
+        self.assertEqual(posts[0][1].get('params'), {'authuser': 2})
+        self.assertEqual(posts[0][1]['headers'].get('X-Client-Pctx'), 'pctx-secret-1')
+        self.assertEqual(posts[0][1]['headers'].get('X-Goog-Upload-Command'), 'start')
+        self.assertEqual(posts[0][1]['data'], b'File name: portrait.png')
+        self.assertEqual(posts[1][0], 'https://push.clients6.google.com/upload/session-xyz')
+        self.assertEqual(posts[1][1]['headers'].get('X-Goog-Upload-Command'), 'upload, finalize')
+
+        # 2. Untrusted upload URL rejects SSRF target and falls back cleanly to Endpoint.UPLOAD
+        fallback_posts = []
+        class DummyMime:
+            def addpart(self, **kwargs):
+                pass
+            def close(self):
+                pass
+
+        async def post_untrusted(url, **kwargs):
+            fallback_posts.append(str(url))
+            if str(url).startswith(Endpoint.UPLOAD_RESUMABLE):
+                return Reply(b'', status=200, headers={'X-Goog-Upload-URL': 'https://evil.example/steal'})
+            return Reply(b'/contrib_service/ttl_1d/fallback-1', status=200)
+
+        self.http.post = post_untrusted
+        with patch.object(upload_module, 'CurlMime', DummyMime):
+            ref2 = await upload_module.upload_file(
+                self.preview,
+                client=self.http,
+                push_id='push-1',
+                filename='fallback.png',
+                authuser=0,
+                client_pctx='pctx-secret-1',
+            )
+        self.assertEqual(ref2, '/contrib_service/ttl_1d/fallback-1')
+        self.assertEqual(fallback_posts, [Endpoint.UPLOAD_RESUMABLE, Endpoint.UPLOAD])
 
     def test_unnamed_streams_and_raw_bytes_keep_the_vendor_random_name(self):
         import importlib

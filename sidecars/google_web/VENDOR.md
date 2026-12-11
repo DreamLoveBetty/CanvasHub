@@ -50,16 +50,28 @@ CanvasHub-local patches:
 - `generate_content` / `generate_content_stream` / `_generate` accept an
   optional `aspect_ratio` parameter (`"1:1"`, `"9:16"`, `"16:9"`, `"3:4"`, `"4:3"`,
   `"2:3"`, `"21:9"`, `"1:8"`, `"8:1"`). When `pro_image=True`, `_generate` sends
-  the native image tool payload (`inner_req_list` length `81`, `[49] = 14`,
-  `[68] = 1`, `[79] = 1`, `[80] = 1`, with supported ratios placed at
-  `message_content[9]` as `[None, [None, aspect_ratio]]`) instead of the legacy
-  `[None, [1]]` / `[72] = 7` / `[79] = 3` slots that Google rejected with
-  `BardErrorInfo 1155`. `_process_parts` also recognizes `1155`, attaches the
-  integer `api_error_code` attribute to stream error exceptions, detects
-  `data_analysis_tool` starts in both `[6, 1, 0]` and dict-extension
-  `[2]["7"][1][0]` stream frames, and annotates `image_tool_started = True`
-  when a stream error occurs after image-tool launch for credential-free host
-  diagnostics and short cooldown handling.
+  the native image tool payload (`inner_req_list` length `99`, `[6] = [0]`,
+  `[49] = 14`, `[68] = 1`, `[79] = model_number`, `[80] = 1`, `[91] = 0`,
+  `[96] = 0`, with supported ratios placed at `message_content[9]` as
+  `[None, [None, aspect_ratio]]`) instead of the legacy 80/81-slot payloads.
+  `_process_parts` recognizes `1155`, attaches the integer `api_error_code`
+  attribute to stream error exceptions, detects `data_analysis_tool` starts in
+  both `[6, 1, 0]` and dict-extension `[2]["7"][1][0]` stream frames, annotates
+  `image_tool_started = True`, and extracts credential-free structure diagnostics
+  (`upstream_model`, `failure_reply_flag`, `frames_seen`) onto stream errors and
+  `ModelOutput` private attributes.
+- Protocol adaptation for late-2026 Gemini Web (Gemini 4 model selector):
+  `get_access_token` and `discover_accounts` use `chrome145` TLS impersonation
+  and extract `Ylro7b` (`X-Client-Pctx`); `AvailableModel.from_rpc` parses
+  dynamic `model_number` (`[17]`/`[9]`) from `otAQ7b`; `_generate` emits updated
+  17-slot `x-goog-ext-525001261-jspb` headers (separate UUID from `inner[59]`),
+  `x-goog-ext-73010989-jspb` / `x-goog-ext-73010990-jspb` (`[0,0,0]`),
+  `X-Goog-AuthUser` + `/u/N/app` `Referer`, and `SAPISIDHASH` `Authorization`;
+  `upload_file` supports `push.clients6.google.com/upload/` two-step resumable
+  uploads (with HTTPS Google host validation and multipart fallback) and
+  `build_file_entry` emits 9-element attachment descriptors (`kind`, `mime`, `[0]`).
+  `GeminiWebUpstream.generate` selects an eligible dynamic model (`model_number=1`
+  preferred, then `6`) when available.
 
 The CLI and its Cockpit backend are not imported. These changes do not affect
 the project's existing OAuth/GPT libraries or account stores.

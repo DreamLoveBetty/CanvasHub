@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 from textwrap import shorten
 
 from .image import Image
@@ -24,6 +24,9 @@ class ModelOutput(BaseModel):
     metadata: list[str]
     candidates: list[Candidate]
     chosen: int = 0
+    _upstream_model: str = PrivateAttr(default="")
+    _failure_reply_flag: bool = PrivateAttr(default=False)
+    _frames_seen: int = PrivateAttr(default=0)
 
     def __str__(self) -> str:
         return shorten(self.text, width=100)

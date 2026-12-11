@@ -9,6 +9,31 @@ from PIL import Image
 
 _BLOCKED = {'SAFETY', 'IMAGE_SAFETY', 'BLOCKLIST', 'PROHIBITED_CONTENT'}
 MAX_RESPONSE_BYTES = 128 * 1024 * 1024
+_WEB_NO_IMAGE_INT_FIELDS = (
+    ('candidate_count', 'candidates'),
+    ('text_len', 'text_len'),
+    ('thoughts_len', 'thoughts_len'),
+    ('web_image_count', 'web_img'),
+    ('generated_image_count', 'gen_img'),
+    ('reference_count', 'ref'),
+)
+
+
+def _safe_web_no_image_tag(data: dict) -> str:
+    """Format bounded, credential-free structure counts for web_no_image errors."""
+    if data.get('error_code') != 'web_no_image':
+        return ''
+    details = data.get('details')
+    if not isinstance(details, dict):
+        return ''
+    parts = []
+    for key, label in _WEB_NO_IMAGE_INT_FIELDS:
+        val = details.get(key)
+        if type(val) is int and 0 <= val <= 10_000_000:
+            parts.append(f'{label}={val}')
+    if details.get('refusal_boilerplate') is True:
+        parts.append('refusal=1')
+    return f' [{", ".join(parts)}]' if parts else ''
 
 
 def find_image(data) -> bytes | None:
@@ -24,7 +49,8 @@ def find_image(data) -> bytes | None:
     if data.get('error'):
         error = data['error']
         detail = error.get('message') if isinstance(error, dict) else str(error)
-        raise ValueError(f'Google 流式接口错误：{str(detail)[:300]}')
+        tag = _safe_web_no_image_tag(data)
+        raise ValueError(f'Google 流式接口错误：{str(detail)[:300]}{tag}')
     for candidate in data.get('candidates') or []:
         if candidate.get('finishReason') in _BLOCKED:
             continue

@@ -193,17 +193,69 @@ class OriginalImageContextTest(unittest.IsolatedAsyncioTestCase):
         await client.generate_content('synthetic', temporary=True, pro_image=True, aspect_ratio='5:4')
         self.assertEqual(len(sent), 2)
         supported = sent[0]
-        self.assertEqual(len(supported), 81)
+        self.assertEqual(len(supported), 99)
+        self.assertEqual(supported[6], [0])
         self.assertEqual(supported[49], 14)
         self.assertEqual(supported[68], 1)
         self.assertIsNone(supported[72])
         self.assertEqual(supported[79], 1)
         self.assertEqual(supported[80], 1)
+        self.assertEqual(supported[91], 0)
+        self.assertEqual(supported[96], 0)
         self.assertEqual(supported[0][9][6][1], [None, '16:9'])
         unsupported = sent[1]
-        self.assertEqual(len(unsupported), 81)
+        self.assertEqual(len(unsupported), 99)
         self.assertEqual(unsupported[49], 14)
+        self.assertEqual(unsupported[91], 0)
+        self.assertEqual(unsupported[96], 0)
         self.assertEqual(len(unsupported[0]), 7)
+
+    async def test_gemini4_headers_sapisidhash_and_model_number_sync(self):
+        from sidecars.google_web.vendor.gemini_webapi.types import AvailableModel
+
+        captured = []
+        client = self.client(modes=(True,))
+        client.cookies.set('SAPISID', 'synthetic-sapisid-secret', domain='.google.com')
+        original_stream = client.client.stream
+
+        def capture_stream(method, url, **kwargs):
+            captured.append((kwargs['headers'], json.loads(json.loads(kwargs['data']['f.req'])[1])))
+            return original_stream(method, url, **kwargs)
+
+        client.client.stream = capture_stream
+        dyn_model = AvailableModel(
+            model_id='56fdd199312815e2',
+            model_name='gemini-4-hydrogen',
+            display_name='4 Hydrogen',
+            description='Synthetic Gemini 4 model',
+            capacity=2,
+            capacity_field=12,
+            model_number=6,
+            is_available=True,
+        )
+        await client.generate_content('synthetic', model=dyn_model, temporary=True, pro_image=True, aspect_ratio='9:16')
+        self.assertEqual(len(captured), 1)
+        headers, inner = captured[0]
+        self.assertEqual(headers.get('x-goog-ext-73010989-jspb'), '[0]')
+        self.assertEqual(headers.get('x-goog-ext-73010990-jspb'), '[0,0,0]')
+        self.assertEqual(headers.get('X-Goog-AuthUser'), '2')
+        self.assertEqual(headers.get('Referer'), 'https://gemini.google.com/u/2/app')
+        auth_header = headers.get('Authorization', '')
+        self.assertTrue(auth_header.startswith('SAPISIDHASH '))
+        self.assertNotIn('synthetic-sapisid-secret', auth_header)
+
+        hdr = json.loads(headers['x-goog-ext-525001261-jspb'])
+        self.assertEqual(len(hdr), 17)
+        self.assertEqual(hdr[4], '56fdd199312815e2')
+        self.assertEqual(hdr[8], [4, 5, 6, 8])
+        self.assertEqual(hdr[11], 2)
+        self.assertEqual(hdr[14], 6)
+        self.assertEqual(hdr[15], 1)
+        self.assertTrue(isinstance(hdr[16], str) and len(hdr[16]) > 8)
+        self.assertNotEqual(hdr[16].lower(), str(inner[59]).lower())
+        self.assertEqual(inner[79], 6)
+        self.assertEqual(inner[80], 1)
+        self.assertEqual(len(inner), 99)
 
 
 if __name__ == '__main__':

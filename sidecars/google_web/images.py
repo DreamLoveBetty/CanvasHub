@@ -1,4 +1,6 @@
 """Download Web originals without assuming a fixed number of URL pointer hops."""
+import asyncio
+import copy
 import io
 import re
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
@@ -7,6 +9,9 @@ from .errors import WebError
 
 REFERER = {'Referer': 'https://gemini.google.com/', 'Origin': 'https://gemini.google.com'}
 MAX_BYTES = 32 * 1024 * 1024
+_RETRYABLE_TRANSPORT_CODES = frozenset({7, 28, 35, 52, 55, 56})
+ORIGINAL_TRANSPORT_RETRIES = 2
+ORIGINAL_RETRY_BACKOFFS = (0.8, 1.6)
 
 
 def _trusted_url(url):
@@ -76,55 +81,135 @@ class ImageDownloadFailure(ValueError):
         return label + (f'（网络代码 {self.transport_code}）' if self.transport_code is not None else '')
 
 
+def _retry_timeout(raw_timeout):
+    if isinstance(raw_timeout, (int, float)) and not isinstance(raw_timeout, bool) and raw_timeout > 0:
+        return max(60.0, min(float(raw_timeout), 120.0))
+    if isinstance(raw_timeout, tuple) and len(raw_timeout) == 2:
+        connect, read = raw_timeout
+        if (isinstance(connect, (int, float)) and not isinstance(connect, bool) and connect > 0
+                and isinstance(read, (int, float)) and not isinstance(read, bool) and read > 0):
+            return (float(connect), max(60.0, min(float(read), 120.0)))
+    return 120.0
+
+
+def _open_retry_session(session, *, force_http1=False):
+    """Create an isolated fresh-connection session for retrying transient CDN failures."""
+    try:
+        from curl_cffi import CurlHttpVersion, CurlOpt
+        from curl_cffi.requests import AsyncSession, Cookies
+    except ImportError:
+        return None
+    session_dict = getattr(session, '__dict__', {})
+    if not isinstance(session, AsyncSession) or 'get' in session_dict or 'request' in session_dict:
+        return None
+    cloned_cookies = Cookies()
+    jar = getattr(getattr(session, 'cookies', None), 'jar', None)
+    if jar is not None:
+        for cookie in jar:
+            cloned_cookies.jar.set_cookie(copy.copy(cookie))
+    curl_options = dict(getattr(session, 'curl_options', None) or {})
+    curl_options[CurlOpt.FRESH_CONNECT] = 1
+    curl_options[CurlOpt.FORBID_REUSE] = 1
+    kwargs = {
+        'impersonate': getattr(session, 'impersonate', None),
+        'proxies': dict(session.proxies) if getattr(session, 'proxies', None) else None,
+        'proxy_auth': getattr(session, 'proxy_auth', None),
+        'verify': getattr(session, 'verify', True),
+        'trust_env': getattr(session, 'trust_env', True),
+        'timeout': _retry_timeout(getattr(session, 'timeout', None)),
+        'cookies': cloned_cookies,
+        'curl_options': curl_options,
+    }
+    if force_http1:
+        kwargs['http_version'] = CurlHttpVersion.V1_1
+    return AsyncSession(**kwargs)
+
+
+async def _close_quietly(session):
+    if session is None:
+        return
+    close = getattr(session, 'close', None)
+    if callable(close):
+        try:
+            await close()
+        except Exception:
+            pass
+
+
 async def _fetch_image(session, url, *, trace=None, stage='original'):
     seen = set()
-    for hop in range(6):
-        def fail(reason, *, http_status=None, transport_code=None):
-            if trace:
-                trace.event(stage, reason, hop=hop, http_status=http_status, transport_code=transport_code)
-            raise ImageDownloadFailure(reason, http_status, transport_code) from None
+    active_session = session
+    owned_session = None
+    retries_used = 0
+    max_retries = ORIGINAL_TRANSPORT_RETRIES if stage == 'original' else 0
+    try:
+        for hop in range(6):
+            def fail(reason, *, http_status=None, transport_code=None):
+                if trace:
+                    trace.event(stage, reason, hop=hop, http_status=http_status, transport_code=transport_code)
+                raise ImageDownloadFailure(reason, http_status, transport_code) from None
 
-        try:
-            url = _trusted_url(url)
-        except Exception:
-            fail('url_rejected')
-        if url in seen:
-            fail('loop')
-        seen.add(url)
-        try:
-            response = await session.get(url, headers=REFERER, allow_redirects=False)
-        except Exception as error:
-            code = getattr(error, 'code', None)
-            code = int(code) if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 999 else None
-            fail('transport_error', transport_code=code)
-        if trace:
-            trace.event(stage, 'response', hop=hop, http_status=response.status_code,
-                host_kind='cdn' if urlsplit(url).hostname.endswith('.googleusercontent.com') else 'image_gateway')
-        if response.status_code in (301, 302, 303, 307, 308):
-            url = urljoin(url, response.headers.get('location', ''))
-            continue
-        if response.status_code != 200:
-            fail('http_error', http_status=response.status_code)
-        raw = response.content
-        # Google can return bytes on the first hop, after text pointers or redirects.
-        # Do not interpret HTML/error documents as either a URL or a successful image.
-        if raw.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff', b'RIFF')):
             try:
-                return raw, _validate_image(raw)
+                url = _trusted_url(url)
             except Exception:
-                fail('invalid_image')
-        if len(raw) > 16384:
-            fail('invalid_pointer')
-        try:
-            pointer = raw.decode('utf-8').strip()
-        except UnicodeError:
-            fail('invalid_pointer')
-        if not pointer.startswith('https://') or any(c.isspace() for c in pointer):
-            fail('invalid_pointer')
-        url = pointer
-    if trace:
-        trace.event(stage, 'too_many_hops')
-    raise ImageDownloadFailure('too_many_hops')
+                fail('url_rejected')
+            if url in seen:
+                fail('loop')
+            seen.add(url)
+            while True:
+                try:
+                    response = await active_session.get(url, headers=REFERER, allow_redirects=False)
+                    break
+                except Exception as error:
+                    code = getattr(error, 'code', None)
+                    code = int(code) if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 999 else None
+                    if code in _RETRYABLE_TRANSPORT_CODES and retries_used < max_retries:
+                        if trace:
+                            trace.event(stage, 'transport_error', hop=hop, transport_code=code)
+                        delay = (
+                            ORIGINAL_RETRY_BACKOFFS[min(retries_used, len(ORIGINAL_RETRY_BACKOFFS) - 1)]
+                            if ORIGINAL_RETRY_BACKOFFS else 0
+                        )
+                        if delay > 0:
+                            await asyncio.sleep(delay)
+                        retries_used += 1
+                        fresh = _open_retry_session(active_session, force_http1=(retries_used >= 2))
+                        if fresh is not None:
+                            await _close_quietly(owned_session)
+                            owned_session = fresh
+                            active_session = fresh
+                        continue
+                    fail('transport_error', transport_code=code)
+            if trace:
+                trace.event(stage, 'response', hop=hop, http_status=response.status_code,
+                    host_kind='cdn' if urlsplit(url).hostname.endswith('.googleusercontent.com') else 'image_gateway')
+            if response.status_code in (301, 302, 303, 307, 308):
+                url = urljoin(url, response.headers.get('location', ''))
+                continue
+            if response.status_code != 200:
+                fail('http_error', http_status=response.status_code)
+            raw = response.content
+            # Google can return bytes on the first hop, after text pointers or redirects.
+            # Do not interpret HTML/error documents as either a URL or a successful image.
+            if raw.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff', b'RIFF')):
+                try:
+                    return raw, _validate_image(raw)
+                except Exception:
+                    fail('invalid_image')
+            if len(raw) > 16384:
+                fail('invalid_pointer')
+            try:
+                pointer = raw.decode('utf-8').strip()
+            except UnicodeError:
+                fail('invalid_pointer')
+            if not pointer.startswith('https://') or any(c.isspace() for c in pointer):
+                fail('invalid_pointer')
+            url = pointer
+        if trace:
+            trace.event(stage, 'too_many_hops')
+        raise ImageDownloadFailure('too_many_hops')
+    finally:
+        await _close_quietly(owned_session)
 
 
 async def download_generated_image(image, session, *, trace=None):

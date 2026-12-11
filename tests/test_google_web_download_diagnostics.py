@@ -212,6 +212,83 @@ class DownloadDiagnosticFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('PRIVATE-', message)
         self.assertIn('未重新提交生成', message)
         self.assertEqual([call[0] for call in calls], ['rpc', 'get', 'get'])
+
+    async def test_original_transient_transport_errors_retry_without_replaying_rpc_and_verify(self):
+        from sidecars.google_web import images as images_mod
+        from sidecars.google_web.images import download_generated_image
+        expected = png_bytes()
+        err_ssl = RuntimeError('PRIVATE-SSL')
+        err_ssl.code = 35
+        err_recv = RuntimeError('PRIVATE-RECV')
+        err_recv.code = 56
+        outcomes = [err_ssl, err_recv, reply(expected, 200)]
+        calls = []
+
+        async def original(**kwargs):
+            calls.append(('rpc', None))
+            return 'https://lh3.googleusercontent.com/gg/original?sig=PRIVATE-ORIGINAL'
+
+        async def get(url, **kwargs):
+            calls.append(('get', url))
+            item = outcomes.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        image = generated_image(SimpleNamespace(authuser=1, _get_full_size_image=original))
+        trace = self.trace(image)
+        with patch.object(images_mod, 'ORIGINAL_RETRY_BACKOFFS', (0, 0)):
+            raw, mime, provenance = await download_generated_image(image, SimpleNamespace(get=get), trace=trace)
+        self.assertEqual((raw, mime), (expected, 'image/png'))
+        self.assertEqual(provenance, {'web_image_source': 'original_rpc', 'web_original_verified': True})
+        self.assertEqual([c[0] for c in calls], ['rpc', 'get', 'get', 'get'])
+        self.assertEqual(len({u for kind, u in calls if kind == 'get'}), 1)
+        self.assertEqual(list(self.directory.glob('wd_*.json')), [])
+
+    async def test_original_transient_transport_exhaustion_falls_back_to_preview(self):
+        from sidecars.google_web import images as images_mod
+        from sidecars.google_web.images import download_generated_image
+        expected = png_bytes()
+        outcomes = []
+        for _ in range(3):
+            err = RuntimeError('PRIVATE-RECV')
+            err.code = 56
+            outcomes.append(err)
+        outcomes.append(reply(expected, 200))
+        calls = []
+
+        async def original(**kwargs):
+            calls.append(('rpc', None))
+            return 'https://lh3.googleusercontent.com/gg/original?sig=PRIVATE-ORIGINAL'
+
+        async def get(url, **kwargs):
+            calls.append(('get', url))
+            item = outcomes.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        image = generated_image(SimpleNamespace(authuser=1, _get_full_size_image=original))
+        trace = self.trace(image)
+        with patch.object(images_mod, 'ORIGINAL_RETRY_BACKOFFS', (0, 0)):
+            raw, mime, provenance = await download_generated_image(image, SimpleNamespace(get=get), trace=trace)
+        self.assertEqual((raw, mime), (expected, 'image/png'))
+        self.assertEqual(provenance, {
+            'web_image_source': 'preview_fallback',
+            'web_original_verified': False,
+            'web_original_error': 'download_failed',
+        })
+        self.assertEqual([c[0] for c in calls], ['rpc', 'get', 'get', 'get', 'get'])
+        record = json.loads((self.directory / (trace.id + '.json')).read_text())
+        self.assertEqual(record['outcome'], 'preview')
+        self.assertEqual(
+            [e['transport_code'] for e in record['events']
+             if e['stage'] == 'original' and e['reason'] == 'transport_error'],
+            [56, 56, 56],
+        )
+        self.assertNotIn('PRIVATE-RECV', json.dumps(record))
+        self.assertNotIn('PRIVATE-', json.dumps(record['events']))
+        self.assertNotIn('PRIVATE-', json.dumps(provenance))
         record = json.loads((self.directory / (trace.id + '.json')).read_text())
         self.assertEqual(record['outcome'], 'failed')
         self.assertEqual([(e['stage'], e['http_status']) for e in record['events']
@@ -304,6 +381,83 @@ class DownloadDiagnosticFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn('下载地址响应无效', str(caught.exception))
         self.assertNotIn('PRIVATE-', str(caught.exception))
         self.assertEqual([call[0] for call in calls], ['rpc', 'get', 'get'])
+
+    async def test_original_transient_transport_errors_retry_without_replaying_rpc_and_verify(self):
+        from sidecars.google_web import images as images_mod
+        from sidecars.google_web.images import download_generated_image
+        expected = png_bytes()
+        err_ssl = RuntimeError('PRIVATE-SSL')
+        err_ssl.code = 35
+        err_recv = RuntimeError('PRIVATE-RECV')
+        err_recv.code = 56
+        outcomes = [err_ssl, err_recv, reply(expected, 200)]
+        calls = []
+
+        async def original(**kwargs):
+            calls.append(('rpc', None))
+            return 'https://lh3.googleusercontent.com/gg/original?sig=PRIVATE-ORIGINAL'
+
+        async def get(url, **kwargs):
+            calls.append(('get', url))
+            item = outcomes.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        image = generated_image(SimpleNamespace(authuser=1, _get_full_size_image=original))
+        trace = self.trace(image)
+        with patch.object(images_mod, 'ORIGINAL_RETRY_BACKOFFS', (0, 0)):
+            raw, mime, provenance = await download_generated_image(image, SimpleNamespace(get=get), trace=trace)
+        self.assertEqual((raw, mime), (expected, 'image/png'))
+        self.assertEqual(provenance, {'web_image_source': 'original_rpc', 'web_original_verified': True})
+        self.assertEqual([c[0] for c in calls], ['rpc', 'get', 'get', 'get'])
+        self.assertEqual(len({u for kind, u in calls if kind == 'get'}), 1)
+        self.assertEqual(list(self.directory.glob('wd_*.json')), [])
+
+    async def test_original_transient_transport_exhaustion_falls_back_to_preview(self):
+        from sidecars.google_web import images as images_mod
+        from sidecars.google_web.images import download_generated_image
+        expected = png_bytes()
+        outcomes = []
+        for _ in range(3):
+            err = RuntimeError('PRIVATE-RECV')
+            err.code = 56
+            outcomes.append(err)
+        outcomes.append(reply(expected, 200))
+        calls = []
+
+        async def original(**kwargs):
+            calls.append(('rpc', None))
+            return 'https://lh3.googleusercontent.com/gg/original?sig=PRIVATE-ORIGINAL'
+
+        async def get(url, **kwargs):
+            calls.append(('get', url))
+            item = outcomes.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        image = generated_image(SimpleNamespace(authuser=1, _get_full_size_image=original))
+        trace = self.trace(image)
+        with patch.object(images_mod, 'ORIGINAL_RETRY_BACKOFFS', (0, 0)):
+            raw, mime, provenance = await download_generated_image(image, SimpleNamespace(get=get), trace=trace)
+        self.assertEqual((raw, mime), (expected, 'image/png'))
+        self.assertEqual(provenance, {
+            'web_image_source': 'preview_fallback',
+            'web_original_verified': False,
+            'web_original_error': 'download_failed',
+        })
+        self.assertEqual([c[0] for c in calls], ['rpc', 'get', 'get', 'get', 'get'])
+        record = json.loads((self.directory / (trace.id + '.json')).read_text())
+        self.assertEqual(record['outcome'], 'preview')
+        self.assertEqual(
+            [e['transport_code'] for e in record['events']
+             if e['stage'] == 'original' and e['reason'] == 'transport_error'],
+            [56, 56, 56],
+        )
+        self.assertNotIn('PRIVATE-RECV', json.dumps(record))
+        self.assertNotIn('PRIVATE-', json.dumps(record['events']))
+        self.assertNotIn('PRIVATE-', json.dumps(provenance))
 
 
 HAS_WEB = all(importlib.util.find_spec(name) for name in ('curl_cffi', 'orjson', 'pydantic'))
@@ -404,6 +558,49 @@ class UpstreamDiagnosticAssemblyTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record['request']['size'], '2K')
             self.assertIn(record['trace_id'], str(caught.exception))
             self.assertNotIn('DO-NOT-STORE', records[0].read_text())
+
+    async def test_retry_session_clones_domain_cookies_fresh_connect_and_skips_patched_sessions(self):
+        from curl_cffi import CurlHttpVersion, CurlOpt
+        from curl_cffi.requests import AsyncSession, Cookies
+        from sidecars.google_web.images import _open_retry_session
+
+        cookies = Cookies()
+        cookies.set('SID', 'DO-NOT-LEAK', domain='.google.com', path='/')
+        cookies.set('CDN', 'DO-NOT-LEAK-2', domain='.googleusercontent.com', path='/gg')
+        base = AsyncSession(
+            impersonate='chrome145',
+            proxy='http://127.0.0.1:1',
+            verify=True,
+            timeout=900,
+            cookies=cookies,
+        )
+        self.addAsyncCleanup(base.close)
+
+        fresh_h2 = _open_retry_session(base, force_http1=False)
+        self.assertIsInstance(fresh_h2, AsyncSession)
+        self.assertIsNot(fresh_h2, base)
+        self.addAsyncCleanup(fresh_h2.close)
+        self.assertEqual(fresh_h2.impersonate, 'chrome145')
+        self.assertEqual(fresh_h2.proxies, {'all': 'http://127.0.0.1:1'})
+        self.assertEqual(fresh_h2.timeout, 120.0)
+        self.assertEqual(fresh_h2.curl_options.get(CurlOpt.FRESH_CONNECT), 1)
+        self.assertEqual(fresh_h2.curl_options.get(CurlOpt.FORBID_REUSE), 1)
+        self.assertNotEqual(fresh_h2.http_version, CurlHttpVersion.V1_1)
+        self.assertEqual(
+            sorted((c.name, c.domain, c.path) for c in fresh_h2.cookies.jar),
+            [('CDN', '.googleusercontent.com', '/gg'), ('SID', '.google.com', '/')],
+        )
+        self.assertIsNot(list(fresh_h2.cookies.jar)[0], list(base.cookies.jar)[0])
+
+        fresh_h1 = _open_retry_session(fresh_h2, force_http1=True)
+        self.assertIsInstance(fresh_h1, AsyncSession)
+        self.addAsyncCleanup(fresh_h1.close)
+        self.assertEqual(fresh_h1.http_version, CurlHttpVersion.V1_1)
+
+        patched = AsyncSession()
+        self.addAsyncCleanup(patched.close)
+        patched.get = lambda *args, **kwargs: None
+        self.assertIsNone(_open_retry_session(patched))
 
 
 if __name__ == '__main__':

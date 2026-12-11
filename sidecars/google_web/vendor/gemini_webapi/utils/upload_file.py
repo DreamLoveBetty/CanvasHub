@@ -1,7 +1,9 @@
+import asyncio
 import io
 import mimetypes
 import random
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from curl_cffi import CurlMime
 from curl_cffi.requests import AsyncSession
@@ -32,6 +34,110 @@ def _stream_name(file: object) -> str | None:
     return None
 
 
+def _is_trusted_upload_url(url: str) -> bool:
+    if not isinstance(url, str) or not url or len(url) > 8192 or any(c.isspace() for c in url):
+        return False
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    allowed_host = (
+        host == "google.com"
+        or host.endswith(".google.com")
+        or host == "googleapis.com"
+        or host.endswith(".googleapis.com")
+    )
+    return (
+        parsed.scheme == "https"
+        and allowed_host
+        and not parsed.username
+        and not parsed.password
+        and parsed.port in (None, 443)
+    )
+
+
+def _header_ci(headers, key: str) -> str:
+    if not headers:
+        return ""
+    try:
+        val = headers.get(key)
+        if val:
+            return str(val)
+    except Exception:
+        pass
+    target = key.lower()
+    for k, v in dict(headers).items():
+        if str(k).lower() == target:
+            return str(v)
+    return ""
+
+
+async def _upload_resumable(
+    file_content: bytes,
+    filename: str,
+    content_type: str,
+    client: AsyncSession,
+    push_id: str,
+    client_pctx: str,
+    authuser: int,
+    verbose: bool = False,
+) -> str:
+    clean_name = str(filename or "upload.bin").replace("\r", "").replace("\n", "").strip() or "upload.bin"
+    base_headers = {
+        **Headers.REFERER.value,
+        **Headers.UPLOAD.value,
+        "Push-ID": push_id,
+        "Accept": "*/*",
+        "Sec-Fetch-Site": "same-site",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Dest": "empty",
+    }
+    if client_pctx:
+        base_headers["X-Client-Pctx"] = client_pctx
+
+    start_headers = {
+        **base_headers,
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Header-Content-Length": str(len(file_content)),
+        "X-Goog-Upload-Header-Content-Type": content_type,
+    }
+    start_kwargs = {
+        "headers": start_headers,
+        "data": f"File name: {clean_name}".encode("utf-8"),
+        "allow_redirects": True,
+    }
+    if authuser > 0:
+        start_kwargs["params"] = {"authuser": authuser}
+    start_resp = await client.post(url=Endpoint.UPLOAD_RESUMABLE, **start_kwargs)
+    if start_resp.status_code != 200:
+        raise ValueError(f"resumable upload start failed with HTTP {start_resp.status_code}")
+    put_url = _header_ci(getattr(start_resp, "headers", None), "x-goog-upload-url").strip()
+    if not _is_trusted_upload_url(put_url):
+        raise ValueError("resumable upload missing or untrusted x-goog-upload-url")
+
+    up_headers = {
+        **base_headers,
+        "Content-Type": content_type,
+        "X-Goog-Upload-Command": "upload, finalize",
+        "X-Goog-Upload-Offset": "0",
+    }
+    fin_resp = await client.post(
+        url=put_url,
+        headers=up_headers,
+        data=file_content,
+        allow_redirects=True,
+    )
+    if verbose:
+        logger.debug(
+            f"HTTP Request: POST {Endpoint.UPLOAD_RESUMABLE} [{fin_resp.status_code}]"
+        )
+    fin_resp.raise_for_status()
+    ref = str(fin_resp.text or "").strip()
+    if not ref.startswith("/"):
+        raise ValueError("resumable upload returned invalid reference")
+    return ref
+
+
 @validate_call(config=ConfigDict(arbitrary_types_allowed=True))
 async def upload_file(
     file: str | Path | bytes | io.BytesIO,
@@ -40,6 +146,7 @@ async def upload_file(
     filename: str | None = None,
     verbose: bool = False,
     authuser: int = 0,
+    client_pctx: str = "",
 ) -> str:
     """
     Upload a file to Google's server and return its identifier.
@@ -89,6 +196,26 @@ async def upload_file(
 
     content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
+    if client_pctx:
+        try:
+            return await _upload_resumable(
+                file_content=file_content,
+                filename=filename,
+                content_type=content_type,
+                client=client,
+                push_id=push_id,
+                client_pctx=client_pctx,
+                authuser=authuser,
+                verbose=verbose,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            if verbose:
+                logger.debug(
+                    f"Resumable upload failed ({type(error).__name__}), falling back to multipart upload."
+                )
+
     mime_part = CurlMime()
     mime_part.addpart(
         name="file",
@@ -117,9 +244,27 @@ async def upload_file(
                 f"HTTP Request: POST {Endpoint.UPLOAD} [{response.status_code}]"
             )
         response.raise_for_status()
-        return response.text
+        text = str(response.text or "")
+        if text.lstrip().lower().startswith(("<html", "<!doctype")):
+            raise ValueError("upload returned HTML instead of reference path")
+        return text
     finally:
         mime_part.close()
+
+
+def build_file_entry(url: str, file: str | Path | bytes | io.BytesIO) -> list:
+    """Build Gemini Web native 9-element attachment descriptor."""
+    name = parse_file_name(file)
+    mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    if mime.startswith("image/"):
+        kind = 1
+    elif mime.startswith("video/"):
+        kind = 2
+    elif mime.startswith("audio/"):
+        kind = 4
+    else:
+        kind = 3
+    return [[url, kind, None, mime], name, None, None, None, None, None, None, [0]]
 
 
 def parse_file_name(file: str | Path | bytes | io.BytesIO) -> str:

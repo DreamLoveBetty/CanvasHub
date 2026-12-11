@@ -2,12 +2,12 @@
 import re
 from urllib.parse import urlparse
 from curl_cffi.requests import AsyncSession, Cookies
-from ..constants import Endpoint, Headers
+from ..constants import BROWSER_IMPERSONATE, Endpoint, Headers
 from ..exceptions import AuthError
 
 
 async def get_access_token(base_cookies, proxy=None, verbose=False, verify=True, on_bootstrap=None, authuser=0):
-    client = AsyncSession(impersonate='chrome', proxy=proxy, allow_redirects=True,
+    client = AsyncSession(impersonate=BROWSER_IMPERSONATE, proxy=proxy, allow_redirects=True,
                           verify=verify, timeout=45)
     try:
         if isinstance(base_cookies, Cookies):
@@ -26,6 +26,7 @@ async def get_access_token(base_cookies, proxy=None, verbose=False, verify=True,
         token = field('SNlM0e')
         if not token:
             raise AuthError('Gemini login session is unavailable')
+        client._gemini_client_pctx = field('Ylro7b') or ''
         if on_bootstrap:
             on_bootstrap(response.text)
         return token, field('cfb2h'), field('FdrFJe'), field('TuX5cc'), field('qKIAYe'), client

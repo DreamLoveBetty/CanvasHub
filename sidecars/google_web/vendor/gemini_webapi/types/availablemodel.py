@@ -1,8 +1,12 @@
+import re
 import orjson as json
 from pydantic import BaseModel
 
 from ..constants import build_model_header, MODEL_HEADER_KEY, Model
 from ..utils import get_nested_value
+
+_VERSION_RE = re.compile(r"(\d+)(?:\.\d+)?")
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
 class AvailableModel(BaseModel):
@@ -38,6 +42,7 @@ class AvailableModel(BaseModel):
     description: str
     capacity: int
     capacity_field: int = 12
+    model_number: int = 1
     is_available: bool = True
 
     def __str__(self) -> str:
@@ -65,7 +70,7 @@ class AvailableModel(BaseModel):
         else:
             tail = str(self.capacity)
 
-        return build_model_header(self.model_id, tail)
+        return build_model_header(self.model_id, tail, self.model_number)
 
     @property
     def advanced_only(self) -> bool:
@@ -140,4 +145,68 @@ class AvailableModel(BaseModel):
                 result[model_id] = base_member.model_name
 
         return result
+
+    @classmethod
+    def from_rpc(
+        cls,
+        model_data: list,
+        *,
+        capacity: int = 1,
+        capacity_field: int = 12,
+        is_available: bool = True,
+        id_name_mapping: dict[str, str] | None = None,
+    ) -> "AvailableModel | None":
+        """Construct an AvailableModel from one otAQ7b RPC model entry."""
+        if not isinstance(model_data, list) or not model_data:
+            return None
+
+        model_id = get_nested_value(model_data, [0], "")
+        if not isinstance(model_id, str) or not model_id:
+            return None
+
+        category_name = str(
+            get_nested_value(model_data, [1], "") or get_nested_value(model_data, [10], "") or ""
+        )
+        display_name = str(
+            get_nested_value(model_data, [11], "")
+            or get_nested_value(model_data, [19], "")
+            or get_nested_value(model_data, [1], "")
+            or ""
+        )
+        description = str(
+            get_nested_value(model_data, [12], "") or get_nested_value(model_data, [2], "") or ""
+        )
+        if not (display_name or category_name):
+            return None
+
+        raw_number = get_nested_value(model_data, [17])
+        if type(raw_number) is int:
+            model_number = raw_number
+        else:
+            raw_secondary = get_nested_value(model_data, [9])
+            model_number = raw_secondary if type(raw_secondary) is int else 1
+
+        mapped_name = (id_name_mapping or {}).get(model_id, "")
+        if mapped_name:
+            model_name = mapped_name
+        else:
+            raw_label = (display_name or category_name).strip().lower()
+            slug = _SLUG_RE.sub("-", raw_label).strip("-")
+            if slug.startswith("gemini-"):
+                model_name = slug
+            elif slug:
+                model_name = f"gemini-{slug}"
+            else:
+                model_name = f"gemini-{model_id}"
+
+        return cls(
+            model_id=model_id,
+            model_name=model_name,
+            display_name=display_name or category_name or model_id,
+            description=description,
+            capacity=capacity,
+            capacity_field=capacity_field,
+            model_number=model_number,
+            is_available=is_available,
+        )
 

@@ -8,6 +8,8 @@ GEM_FLAG_INDEX = 19
 TEMPORARY_CHAT_FLAG_INDEX = 45
 TOOL_FLAG_INDEX = 49
 IMAGE_GENERATION_TOOL_FLAG = 14
+BROWSER_IMPERSONATE = "chrome145"
+INNER_REQ_SLOTS = 99
 
 CARD_CONTENT_RE = re.compile(r"^http://googleusercontent\.com/card_content/\d+")
 ARTIFACTS_RE = re.compile(r"http://googleusercontent\.com/\w+/\d+\n*")
@@ -16,15 +18,31 @@ DEFAULT_METADATA = ["", "", "", None, None, None, None, None, None, ""]
 MODEL_HEADER_KEY = "x-goog-ext-525001261-jspb"
 
 
-def build_model_header(model_id: str, capacity_tail: str | int) -> dict[str, str]:
+def build_model_header(
+    model_id: str,
+    capacity_tail: str | int,
+    model_number: int = 1,
+    *,
+    thinking: int = 1,
+    header_uuid: str | None = None,
+) -> dict[str, str]:
     """
     Builds the complete HTTP header dictionary required for model selection.
     """
-
+    if header_uuid:
+        selector = (
+            f'[1,null,null,null,"{model_id}",null,null,0,[4,5,6,8],'
+            f'null,null,{capacity_tail},null,null,{model_number},{thinking},"{header_uuid}"]'
+        )
+    else:
+        selector = (
+            f'[1,null,null,null,"{model_id}",null,null,0,[4,5,6,8],'
+            f'null,null,{capacity_tail},null,null,{model_number}]'
+        )
     return {
-        MODEL_HEADER_KEY: f'[1,null,null,null,"{model_id}",null,null,0,[4],null,null,{capacity_tail}]',
+        MODEL_HEADER_KEY: selector,
         "x-goog-ext-73010989-jspb": "[0]",
-        "x-goog-ext-73010990-jspb": "[0]",
+        "x-goog-ext-73010990-jspb": "[0,0,0]",
     }
 
 
@@ -34,6 +52,7 @@ class Endpoint(StrEnum):
     GENERATE = "https://gemini.google.com/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate"
     ROTATE_COOKIES = "https://accounts.google.com/RotateCookies"
     UPLOAD = "https://content-push.googleapis.com/upload"
+    UPLOAD_RESUMABLE = "https://push.clients6.google.com/upload/"
     BATCH_EXEC = "https://gemini.google.com/_/BardChatUi/data/batchexecute"
 
 
@@ -79,6 +98,10 @@ class Headers(Enum):
     SAME_DOMAIN = {
         "X-Same-Domain": "1",
     }
+    GEMINI_EXT = {
+        "x-goog-ext-73010989-jspb": "[0]",
+        "x-goog-ext-73010990-jspb": "[0,0,0]",
+    }
     GEMINI = {
         "Content-Type": "application/x-www-form-urlencoded;charset=utf-8",
         **REFERER,
@@ -98,47 +121,47 @@ class Model(Enum):
     UNSPECIFIED = ("unspecified", {}, False)
     BASIC_PRO = (
         "gemini-3-pro",
-        build_model_header("9d8ca3786ebdfbea", 1),
+        build_model_header("9d8ca3786ebdfbea", 1, 3),
         False,
     )
     BASIC_FLASH = (
         "gemini-3-flash",
-        build_model_header("fbb127bbb056c959", 1),
+        build_model_header("fbb127bbb056c959", 1, 1),
         False,
     )
     BASIC_THINKING = (
         "gemini-3-flash-thinking",
-        build_model_header("5bf011840784117a", 1),
+        build_model_header("5bf011840784117a", 1, 1),
         False,
     )
     PLUS_PRO = (
         "gemini-3-pro-plus",
-        build_model_header("e6fa609c3fa255c0", 4),
+        build_model_header("e6fa609c3fa255c0", 4, 3),
         True,
     )
     PLUS_FLASH = (
         "gemini-3-flash-plus",
-        build_model_header("56fdd199312815e2", 4),
+        build_model_header("56fdd199312815e2", 4, 1),
         True,
     )
     PLUS_THINKING = (
         "gemini-3-flash-thinking-plus",
-        build_model_header("e051ce1aa80aa576", 4),
+        build_model_header("e051ce1aa80aa576", 4, 1),
         True,
     )
     ADVANCED_PRO = (
         "gemini-3-pro-advanced",
-        build_model_header("e6fa609c3fa255c0", 2),
+        build_model_header("e6fa609c3fa255c0", 2, 3),
         True,
     )
     ADVANCED_FLASH = (
         "gemini-3-flash-advanced",
-        build_model_header("56fdd199312815e2", 2),
+        build_model_header("56fdd199312815e2", 2, 1),
         True,
     )
     ADVANCED_THINKING = (
         "gemini-3-flash-thinking-advanced",
-        build_model_header("e051ce1aa80aa576", 2),
+        build_model_header("e051ce1aa80aa576", 2, 1),
         True,
     )
 

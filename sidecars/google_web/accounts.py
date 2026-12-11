@@ -143,10 +143,11 @@ def apply_cookie_records(session, records):
 
 async def discover_accounts(item, settings):
     from curl_cffi.requests import AsyncSession
+    from .vendor.gemini_webapi.constants import BROWSER_IMPERSONATE
     cookies = normalize_cookies(item['cookies'])
     found, seen, missing, traces = [], set(), 0, []
     try:
-        async with asyncio.timeout(90), AsyncSession(impersonate='chrome', proxy=settings.proxy_url or None,
+        async with asyncio.timeout(90), AsyncSession(impersonate=BROWSER_IMPERSONATE, proxy=settings.proxy_url or None,
                 verify=True, timeout=20, allow_redirects=True) as session:
             records = item.get('cookie_records')
             if not isinstance(records, list) or not records:
