@@ -552,6 +552,44 @@ def _filter_comfy_history_outputs(resp: Any) -> Any:
     return filtered_resp
 
 
+def _format_comfy_history_error(status_obj: Any) -> str:
+    """Extract concise root-cause message from ComfyUI status messages."""
+    messages = status_obj.get("messages") if isinstance(status_obj, dict) else []
+    if not isinstance(messages, (list, tuple)):
+        messages = []
+    for item in reversed(messages):
+        if (
+            isinstance(item, (list, tuple))
+            and len(item) >= 2
+            and item[0] == "execution_error"
+            and isinstance(item[1], dict)
+        ):
+            info = item[1]
+            node_type = str(info.get("node_type") or "").strip()
+            node_id = str(info.get("node_id") or "").strip()
+            exc_type = str(info.get("exception_type") or "").strip()
+            raw_msg = str(info.get("exception_message") or "").strip()
+            if "TIPS:" in raw_msg:
+                raw_msg = raw_msg.split("TIPS:", 1)[0]
+            short_msg = re.sub(r"\s+", " ", raw_msg).strip()[:240]
+            loc = f"{node_type}#{node_id}" if (node_type and node_id) else (node_type or node_id or "unknown")
+            if "out of memory" in short_msg.lower() or "outofmemory" in exc_type.lower():
+                return f"ComfyUI 显存不足 (OOM @ {loc}): {short_msg}"
+            if exc_type and short_msg:
+                return f"ComfyUI 节点执行失败 ({loc} · {exc_type}): {short_msg}"
+            if short_msg:
+                return f"ComfyUI 节点执行失败 ({loc}): {short_msg}"
+            return f"ComfyUI 节点执行失败 ({loc}): {exc_type or '未知错误'}"
+    return f"ComfyUI 推理执行失败: {str(messages)[:280]}"
+
+
+def _strip_highvram_flag(cmd: Any) -> Any:
+    """Remove --highvram so ComfyUI uses smart VRAM management and can offload idle weights."""
+    if isinstance(cmd, (list, tuple)):
+        return [arg for arg in cmd if str(arg).strip() != "--highvram"]
+    return cmd
+
+
 def _free_comfy_vram_if_tight(
     base_url: str,
     min_free_gb: float,
@@ -1906,7 +1944,7 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
 
         if isinstance(dl_state, dict):
             dl_state["progress"] = 0.25
-            dl_state["message"] = f"正在启动并预热 {spec['name']} ComfyUI 推理引擎 (--highvram)..."
+            dl_state["message"] = f"正在启动并预热 {spec['name']} ComfyUI 推理引擎 (智能显存管理)..."
 
         stop_sync = threading.Event()
 
@@ -1949,7 +1987,7 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
             "pack_id": "minimax_h3_image",
             "port": comfy_port,
         }
-        mode_label = f"{spec['name']} · ComfyUI API (--highvram 全驻显存 ~53GB)"
+        mode_label = f"{spec['name']} · ComfyUI API (智能显存管理 ~53GB)"
         return pipe_info, mode_label
 
     orig_run_async = app_globals.get("_run_async_generation_job")
@@ -2169,6 +2207,25 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 print(f"[CanvasHub] Spark-H3 ({arch_tag}) 自动配置跳过，将回退至 Dense Attention ({exc})", flush=True)
         return ""
 
+    def _ensure_comfy_not_highvram(base_url: str) -> bool:
+        """Restart ComfyUI once if still running under --highvram so multi-ref encoding can offload."""
+        try:
+            stats = json_request_fn(f"{base_url}/system_stats", timeout=3.0)
+        except Exception:
+            return False
+        argv = (stats.get("system") or {}).get("argv") if isinstance(stats, dict) else None
+        if not isinstance(argv, list) or "--highvram" not in [str(x).strip() for x in argv]:
+            return False
+        start_comfy = app_globals.get("start_comfyui_core")
+        if not callable(start_comfy):
+            return False
+        print(
+            "[CanvasHub] 检测到运行中 ComfyUI 仍为 --highvram 模式，正在热切换为智能显存管理以避免多图 OOM...",
+            flush=True,
+        )
+        ok_restart, _msg = start_comfy(unload_existing=False, force_restart=True)
+        return bool(ok_restart)
+
     def _comfy_run_minimax_h3_image_inference(
         active_pipe: Any,
         prompt: str,
@@ -2245,6 +2302,13 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
             if h3_opts["lora_enabled"] and active_lora_strength > 0.0:
                 active_lora_name = _ensure_h3_image_lora_available(comfy_root, persist_root, base_url)
 
+            if len(ref_filenames) >= 3:
+                restarted = _ensure_comfy_not_highvram(base_url)
+                if not restarted:
+                    freed = _free_comfy_vram_if_tight(base_url, 55.0, json_request_fn)
+                    if freed:
+                        time.sleep(0.4)
+
             save_prefix = f"image/comfy_h3_image_{run_token}_{int(seed)}"
             api_prompt = build_comfy_h3_image_prompt(
                 prompt=prompt,
@@ -2299,7 +2363,7 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                 if isinstance(entry, dict):
                     status_obj = entry.get("status") or {}
                     if status_obj.get("status_str") == "error":
-                        raise RuntimeError(f"ComfyUI 推理执行失败: {status_obj.get('messages') or []}")
+                        raise RuntimeError(_format_comfy_history_error(status_obj))
                     outputs = entry.get("outputs") or {}
                     for node_out in outputs.values():
                         if not isinstance(node_out, dict):
@@ -2392,6 +2456,15 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
         _wrapped_try_adopt_running_comfyui._canvashub_local_adopt_wrapped = True
         app_globals["_try_adopt_running_comfyui"] = _wrapped_try_adopt_running_comfyui
 
+    orig_launch_cmd = app_globals.get("_build_comfyui_launch_cmd")
+    if callable(orig_launch_cmd) and not getattr(orig_launch_cmd, "_canvashub_vram_wrapped", False):
+
+        def _wrapped_build_comfyui_launch_cmd(*args: Any, **kwargs: Any) -> Any:
+            return _strip_highvram_flag(orig_launch_cmd(*args, **kwargs))
+
+        _wrapped_build_comfyui_launch_cmd._canvashub_vram_wrapped = True  # type: ignore[attr-defined]
+        app_globals["_build_comfyui_launch_cmd"] = _wrapped_build_comfyui_launch_cmd
+
     orig_start = app_globals.get("start_comfyui_core")
     if callable(orig_start) and not getattr(orig_start, "_canvashub_local_comfy_wrapped", False):
 
@@ -2404,7 +2477,8 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
             comfy_port = int(local_port or app_globals.get("COMFY_BACKEND", 28188) or 28188)
             is_starting = isinstance(comfy_state, dict) and bool(comfy_state.get("is_starting"))
 
-            if not force_restart and not is_starting and _is_local_comfy_ready(comfy_port, timeout=1.5):
+            local_ready = False if is_starting else _is_local_comfy_ready(comfy_port, timeout=1.5)
+            if not force_restart and not is_starting and local_ready:
                 if unload_existing:
                     unload_fn = app_globals.get("unload_model_from_vram_core")
                     if callable(unload_fn):
@@ -2420,6 +2494,16 @@ def install_comfy_h3_image_addon(app_globals: dict[str, Any]) -> bool:
                     except Exception:
                         pass
                 return True, ok_msg
+
+            if (
+                not is_starting
+                and not local_ready
+                and isinstance(comfy_state, dict)
+                and comfy_state.get("is_running")
+            ):
+                comfy_state["is_running"] = False
+                comfy_state["public_url"] = ""
+                force_restart = True
 
             with _COMFY_START_WRAP_LOCK:
                 has_orig_cf = "_ensure_cloudflared_binary" in app_globals

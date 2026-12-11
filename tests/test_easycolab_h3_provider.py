@@ -836,7 +836,7 @@ class EasyColabH3ProviderTests(unittest.TestCase):
         self.assertTrue(ld["model_loaded"])
         self.assertEqual(cloud.load_calls[-1][1], {})
 
-        # i2i_edit sends all 3 reference images in ref_images_base64 plus first/last compatibility fields.
+        # i2i_edit keeps first_frame_base64 for upstream guard without duplicating last_frame_base64.
         t1 = svc.upload(b"\x89PNG\r\n\x1a\n1", "r1.png", "image/png")["upload_token"]
         t2 = svc.upload(b"\x89PNG\r\n\x1a\n2", "r2.png", "image/png")["upload_token"]
         t3 = svc.upload(b"\x89PNG\r\n\x1a\n3", "r3.png", "image/png")["upload_token"]
@@ -850,7 +850,7 @@ class EasyColabH3ProviderTests(unittest.TestCase):
         })
         self.assertEqual(len(img_payload["ref_images_base64"]), 3)
         self.assertEqual(img_payload["first_frame_base64"], img_payload["ref_images_base64"][0])
-        self.assertEqual(img_payload["last_frame_base64"], img_payload["ref_images_base64"][1])
+        self.assertNotIn("last_frame_base64", img_payload)
         self.assertEqual(img_pub["reference_image_count"], 3)
 
         # If cloud lacks minimax_h3_image, NEVER attribute Sulphur-3's counts or fall back to Sulphur-3.
@@ -1862,6 +1862,113 @@ class EasyColabH3ProviderTests(unittest.TestCase):
             self.assertIn("read timed out", tasks["t_net"]["error"])
             self.assertIn("无损探测恢复", tasks["t_net"]["error"])
             self.assertTrue(any("正在重试 (7/8)" in msg for tid, msg in statuses if tid == "t_net"))
+
+    def test_reference_image_transport_optimization_and_upload_error_translation(self):
+        import base64
+        import io
+        import os
+        from PIL import Image
+        import requests
+        from backend.provider_easycolab_h3 import EasyColabH3Client
+
+        def _make_large_png(width: int = 3072, height: int = 2048) -> bytes:
+            im = Image.frombytes("RGB", (width, height), os.urandom(width * height * 3))
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            return buf.getvalue()
+
+        def _make_small_png(width: int = 256, height: int = 256) -> bytes:
+            im = Image.new("RGB", (width, height), (32, 96, 180))
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            return buf.getvalue()
+
+        large_png = _make_large_png(3072, 2048)
+        small_png = _make_small_png(256, 256)
+        self.assertGreater(len(large_png), 1_000_000)
+        self.assertLess(len(small_png), 512 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            svc = EasyColabH3Service(
+                get_config=lambda: {"effective_base_url": "https://demo.trycloudflare.com", "effective_password": "pw"},
+                create_task=lambda *a, **kw: None,
+                get_task=lambda tid: None,
+                get_all_tasks=lambda limit=5000: [],
+                update_task=lambda *a, **kw: None,
+                update_task_status=lambda *a, **kw: None,
+                update_task_fields=lambda *a, **kw: None,
+                daily_output_dir=lambda: Path(tmp),
+                send_document=lambda *a, **kw: None,
+            )
+
+            # 1) Oversized PNGs on i2i_edit are downscaled <= 2048 and JPEG-compressed; small PNG stays verbatim.
+            t_big = svc.upload(large_png, "big.png", "image/png")["upload_token"]
+            t_small = svc.upload(small_png, "small.png", "image/png")["upload_token"]
+            _, _, _, payload, pub = svc._prepare({
+                "kind": "image",
+                "model_id": "minimax_h3_image",
+                "task_mode": "i2i_edit",
+                "prompt": "compose <Picture 1> <Picture 2>",
+                "image_upload_tokens": [t_big, t_small],
+                "parameters": {"width": 2048, "height": 2048},
+            })
+            self.assertEqual(pub["reference_image_count"], 2)
+            self.assertEqual(payload["first_frame_base64"], payload["ref_images_base64"][0])
+            self.assertNotIn("last_frame_base64", payload)
+
+            opt_big = base64.b64decode(payload["ref_images_base64"][0])
+            opt_small = base64.b64decode(payload["ref_images_base64"][1])
+            self.assertLess(len(opt_big), len(large_png) // 2)
+            with Image.open(io.BytesIO(opt_big)) as decoded_big:
+                self.assertEqual(decoded_big.format, "JPEG")
+                self.assertLessEqual(max(decoded_big.size), 2048)
+            self.assertEqual(opt_small, small_png)
+
+            # 2) Upscale role preserves exact lossless original bytes without downscaling or recompression.
+            t_up = svc.upload(large_png, "upscale_src.png", "image/png")["upload_token"]
+            _, _, _, up_payload, _ = svc._prepare({
+                "kind": "image",
+                "model_id": "kandinsky_image_sr",
+                "task_mode": "i2i_edit",
+                "prompt": "",
+                "image_upload_tokens": [t_up],
+            })
+            self.assertEqual(base64.b64decode(up_payload["ref_images_base64"][0]), large_png)
+
+        # 3) Client timeout selection + write-timeout & 413 error translation.
+        client = EasyColabH3Client("https://demo.trycloudflare.com", "pw")
+        seen_timeouts = []
+
+        def fake_ok(method, url, **kwargs):
+            seen_timeouts.append((method, kwargs.get("timeout")))
+            return mock.Mock(status_code=200, ok=True, json=lambda: {"job_id": "job-1", "status": "queued"})
+
+        with mock.patch("backend.provider_easycolab_h3.requests.request", side_effect=fake_ok):
+            client.generate({"model_id": "minimax_h3_image", "ref_images_base64": ["abc"]})
+            client.generate({"model_id": "minimax_h3_10eros_max", "ref_video_base64": "vid"})
+            client.generate({"model_id": "minimax_h3_sulphur3"})
+
+        self.assertEqual(seen_timeouts, [
+            ("POST", (20, 180)),
+            ("POST", (20, 240)),
+            ("POST", (20, 120)),
+        ])
+
+        with mock.patch(
+            "backend.provider_easycolab_h3.requests.request",
+            side_effect=requests.exceptions.ConnectionError(
+                "('Connection aborted.', TimeoutError('The write operation timed out'))"
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "上传参考素材到 Colab 云端超时"):
+                client.generate({"model_id": "minimax_h3_image", "ref_images_base64": ["abc"]})
+
+        with mock.patch(
+            "backend.provider_easycolab_h3.requests.request",
+            return_value=mock.Mock(status_code=413, ok=False, text="Request Entity Too Large"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 413"):
+                client.generate({"model_id": "minimax_h3_image", "ref_images_base64": ["abc"]})
 
 
 if __name__ == "__main__":

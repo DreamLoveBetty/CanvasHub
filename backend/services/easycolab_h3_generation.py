@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import mimetypes
 import os
@@ -36,6 +37,49 @@ TERMINAL = {"succeeded", "succeeded_no_telegram", "failed", "telegram_failed", "
 MAX_UPLOAD = 200 * 1024 * 1024
 MAX_STAGED_TOTAL_BYTES = 450 * 1024 * 1024
 MAX_OUTPUT = {"image": 128 * 1024 * 1024, "video": 1024 * 1024 * 1024}
+_REF_IMAGE_MAX_DIM = 2048
+_REF_IMAGE_REENCODE_THRESHOLD_BYTES = 512 * 1024
+_REF_IMAGE_JPEG_QUALITY = 92
+
+
+def _optimize_reference_image_for_transport(
+    raw: bytes,
+    *,
+    max_dim: int = _REF_IMAGE_MAX_DIM,
+    reencode_threshold_bytes: int = _REF_IMAGE_REENCODE_THRESHOLD_BYTES,
+    jpeg_quality: int = _REF_IMAGE_JPEG_QUALITY,
+) -> bytes:
+    """Downscale/re-encode oversized reference images to keep JSON payloads fast over Colab tunnels."""
+    if not raw:
+        return raw
+    try:
+        from PIL import Image, ImageOps
+    except Exception:
+        return raw
+    try:
+        with Image.open(io.BytesIO(raw)) as opened:
+            im = ImageOps.exif_transpose(opened)
+            w, h = im.size
+            needs_resize = max(w, h) > max_dim
+            if not needs_resize and len(raw) <= reencode_threshold_bytes:
+                return raw
+            if im.mode in {"RGBA", "LA", "PA"} or (im.mode == "P" and "transparency" in im.info):
+                rgba = im.convert("RGBA")
+                canvas = Image.new("RGB", rgba.size, (255, 255, 255))
+                canvas.paste(rgba, mask=rgba.getchannel("A"))
+                im = canvas
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            if needs_resize:
+                im.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            out = io.BytesIO()
+            im.save(out, format="JPEG", quality=jpeg_quality, subsampling=0)
+            encoded = out.getvalue()
+        if encoded and (needs_resize or len(encoded) < len(raw)):
+            return encoded
+    except Exception:
+        return raw
+    return raw
 
 _PROGRESS_BAR_MARKER = "─── 实时下载/采样进度流 ───"
 _DOWNLOAD_SPEED_RE = re.compile(r"(\d+(?:\.\d+)?\s*[KMGT]?i?B/s)", re.IGNORECASE)
@@ -1072,7 +1116,8 @@ class EasyColabH3Service:
         images_b64: list[str] = []
         for token in image_tokens[:max_images]:
             raw, _ = self._consume_upload(token, "image")
-            images_b64.append(base64.b64encode(raw).decode("ascii"))
+            optimized = _optimize_reference_image_for_transport(raw)
+            images_b64.append(base64.b64encode(optimized).decode("ascii"))
 
         audio_b64: str | None = None
         audio_name: str | None = None
@@ -1309,14 +1354,19 @@ class EasyColabH3Service:
                     else self._parse_bool(raw_keep, default=default_keep)
                 )
                 public_params["keep_ref_video_audio"] = bool(keep_ref_audio and bool(video_b64))
-        elif task_mode in {"fl2va", "i2i_edit"}:
+        elif task_mode == "fl2va":
             if len(images_b64) >= 1:
                 payload["first_frame_base64"] = images_b64[0]
             if len(images_b64) >= 2:
                 payload["last_frame_base64"] = images_b64[1]
             if images_b64:
-                if task_mode == "i2i_edit":
-                    payload["ref_images_base64"] = images_b64
+                public_params["reference_image_count"] = len(images_b64)
+        elif task_mode == "i2i_edit":
+            if images_b64:
+                # Keep first_frame_base64 for upstream EasyColab i2i_edit non-empty guard,
+                # without duplicating last_frame_base64 across ref_images_base64.
+                payload["first_frame_base64"] = images_b64[0]
+                payload["ref_images_base64"] = images_b64
                 public_params["reference_image_count"] = len(images_b64)
 
         return kind, prompt, spec, payload, public_params

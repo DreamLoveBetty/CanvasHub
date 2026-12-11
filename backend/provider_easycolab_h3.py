@@ -545,7 +545,7 @@ class EasyColabH3Client:
         path: str,
         *,
         payload: dict[str, Any] | None = None,
-        timeout: int | None = None,
+        timeout: int | float | tuple[int | float, int | float] | None = None,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         headers = self._headers()
@@ -557,10 +557,22 @@ class EasyColabH3Client:
         if payload is not None:
             headers["Content-Type"] = "application/json"
             kwargs["json"] = payload
-        response = requests.request(method, url, **kwargs)
         try:
-            if 300 <= int(getattr(response, "status_code", 0) or 0) < 400:
-                raise RuntimeError(f"Colab 云端拒绝重定向响应（HTTP {response.status_code}）")
+            response = requests.request(method, url, **kwargs)
+        except (requests.exceptions.RequestException, TimeoutError) as exc:
+            if "write operation timed out" in str(exc).lower():
+                raise RuntimeError(
+                    "上传参考素材到 Colab 云端超时（请求体积过大或当前网络/代理上行较慢），请检查代理或减少大体积素材后重试"
+                ) from exc
+            raise
+        try:
+            status_code = int(getattr(response, "status_code", 0) or 0)
+            if status_code == 413:
+                raise RuntimeError(
+                    "Colab 云端隧道拒绝了过大请求（HTTP 413，超过单次上传体积上限），请减少参考素材数量或体积后重试"
+                )
+            if 300 <= status_code < 400:
+                raise RuntimeError(f"Colab 云端拒绝重定向响应（HTTP {status_code}）")
             try:
                 body = response.json()
             except (ValueError, requests.exceptions.JSONDecodeError) as exc:
@@ -699,7 +711,12 @@ class EasyColabH3Client:
         )
 
     def generate(self, payload: dict[str, Any]) -> dict[str, Any]:
-        timeout = 180 if payload.get("ref_video_base64") else 120
+        if payload.get("ref_video_base64"):
+            timeout: tuple[int, int] = (20, 240)
+        elif payload.get("ref_images_base64") or payload.get("first_frame_base64") or payload.get("ref_audio_base64"):
+            timeout = (20, 180)
+        else:
+            timeout = (20, 120)
         result = self._request_json("POST", "/minimax_api/generate", payload=payload, timeout=timeout)
         if result.get("status") == "failed" or not result.get("job_id") or result.get("job_id") == "none":
             raise RuntimeError(str(result.get("message") or "Colab 云端拒绝了生成请求")[:300])

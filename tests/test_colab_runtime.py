@@ -1901,7 +1901,30 @@ class ColabRoutesAndSettingsIntegrationTests(unittest.TestCase):
                 self.assertTrue(app_globals["COMFYUI_STATE"]["is_running"])
                 self.assertEqual(cf_orig_calls[0], 0)
 
-                # 4) Genuine ComfyUI startup failure propagates False cleanly.
+                # 4) Stale COMFYUI_STATE(is_running=True) with dead local port resets state & forces relaunch.
+                local_ready[0] = False
+                app_globals["COMFYUI_STATE"]["is_running"] = True
+                app_globals["COMFYUI_STATE"]["public_url"] = "http://127.0.0.1:28188"
+                seen_stale_call = []
+
+                def _orig_relaunch(unload_existing=False, force_restart=False):
+                    seen_stale_call.append(
+                        (app_globals["COMFYUI_STATE"].get("is_running"), app_globals["COMFYUI_STATE"].get("public_url"), force_restart)
+                    )
+                    local_ready[0] = True
+                    return False, "Cloudflare tunnel skipped"
+
+                app_globals["start_comfyui_core"] = _orig_relaunch
+                # Wrap again against clean target to isolate _wrapped_start_comfyui_core behavior.
+                relaunch_globals = dict(app_globals, _try_adopt_running_comfyui=lambda: None)
+                relaunch_globals.pop("_CANVASHUB_COMFY_H3_IMAGE_INSTALLED", None)
+                addon.install_comfy_h3_image_addon(relaunch_globals)
+                ok_relaunch, msg_relaunch = relaunch_globals["start_comfyui_core"](unload_existing=False, force_restart=False)
+                self.assertTrue(ok_relaunch)
+                self.assertIn("127.0.0.1:28188", msg_relaunch)
+                self.assertEqual(seen_stale_call, [(False, "", True)])
+
+                # 5) Genuine ComfyUI startup failure propagates False cleanly.
                 local_ready[0] = False
                 app_globals["COMFYUI_STATE"]["is_running"] = False
                 app_globals["COMFYUI_STATE"]["public_url"] = ""
@@ -2771,6 +2794,173 @@ class ColabRoutesAndSettingsIntegrationTests(unittest.TestCase):
             self.assertNotIn("41", p1)
             self.assertNotIn("41", p2)
             self.assertEqual(len(install_attempts), 1)
+
+    def test_comfy_error_extraction_and_multiref_vram_guard(self):
+        import sys
+        import types
+        from PIL import Image
+        from backend.colab_runtime import h3_image_comfy_addon as addon
+
+        # 1) _format_comfy_history_error pulls root execution_error instead of leading execution_start noise.
+        oom_status = {
+            "status_str": "error",
+            "messages": [
+                ["execution_start", {"prompt_id": "p1", "timestamp": 1}],
+                ["execution_cached", {"nodes": ["1", "2", "3", "10", "30", "36"], "prompt_id": "p1"}],
+                [
+                    "execution_error",
+                    {
+                        "node_id": "5",
+                        "node_type": "MiniMaxH3ImageConditioning",
+                        "exception_type": "torch.OutOfMemoryError",
+                        "exception_message": (
+                            "CUDA out of memory. Tried to allocate 858.00 MiB.\n\n"
+                            "TIPS: If the workflow worked before reduce batch_size."
+                        ),
+                    },
+                ],
+            ],
+        }
+        msg_oom = addon._format_comfy_history_error(oom_status)
+        self.assertIn("OOM @ MiniMaxH3ImageConditioning#5", msg_oom)
+        self.assertIn("CUDA out of memory. Tried to allocate 858.00 MiB.", msg_oom)
+        self.assertNotIn("TIPS:", msg_oom)
+        self.assertNotIn("execution_start", msg_oom)
+
+        val_msg = addon._format_comfy_history_error(
+            {
+                "messages": [
+                    ["execution_start", {"prompt_id": "p2"}],
+                    [
+                        "execution_error",
+                        {
+                            "node_id": "9",
+                            "node_type": "SaveImage",
+                            "exception_type": "ValueError",
+                            "exception_message": "bad image dimensions",
+                        },
+                    ],
+                ]
+            }
+        )
+        self.assertEqual(val_msg, "ComfyUI 节点执行失败 (SaveImage#9 · ValueError): bad image dimensions")
+        self.assertIn("execution_start", addon._format_comfy_history_error({"messages": [["execution_start", {}]]}))
+
+        # 2) install_comfy_h3_image_addon strips --highvram while keeping --disable-mmap and --fast.
+        launch_globals = {
+            "MODEL_CATALOG": {},
+            "COMFY_PRESET_WORKFLOW_PACKS": [],
+            "_build_comfyui_launch_cmd": lambda *a, **kw: [
+                "/usr/bin/python3",
+                "main.py",
+                "--port",
+                "28188",
+                "--highvram",
+                "--disable-mmap",
+                "--fast",
+            ],
+        }
+        self.assertTrue(addon.install_comfy_h3_image_addon(launch_globals))
+        cmd = launch_globals["_build_comfyui_launch_cmd"]()
+        self.assertNotIn("--highvram", cmd)
+        self.assertIn("--disable-mmap", cmd)
+        self.assertIn("--fast", cmd)
+
+        # 3) Multiref pre-flight restarts --highvram ComfyUI, frees tight VRAM when needed, skips for 1-ref,
+        # and propagates clean OOM errors from /history.
+        ref_imgs = [Image.new("RGB", (64, 64), (i * 40, 20, 80)) for i in range(4)]
+        with tempfile.TemporaryDirectory() as tmp:
+            comfy_root = Path(tmp) / "ComfyUI"
+            (comfy_root / "input").mkdir(parents=True)
+            out_dir = comfy_root / "output" / "image"
+            out_dir.mkdir(parents=True)
+            out_img = Image.new("RGB", (256, 256))
+            out_img.putdata([(i % 255, (i * 5) % 255, (i * 11) % 255) for i in range(256 * 256)])
+            out_img.save(out_dir / "ok.png")
+
+            state = {
+                "argv": ["/content/ComfyUI/main.py", "--highvram", "--fast"],
+                "free_gb": 40.0,
+                "error_mode": False,
+                "restarts": [],
+                "frees": [],
+            }
+
+            def fake_json(url, payload=None, timeout=10.0):
+                if url.endswith("/system_stats"):
+                    return {"system": {"argv": list(state["argv"])}}
+                if url.endswith("/free"):
+                    state["frees"].append(payload)
+                    return {}
+                if url.endswith("/prompt"):
+                    return {"prompt_id": "pid-guard"}
+                if "/history/" in url:
+                    if state["error_mode"]:
+                        return {"pid-guard": {"status": oom_status, "outputs": {}}}
+                    return {
+                        "pid-guard": {
+                            "status": {"completed": True, "status_str": "success"},
+                            "outputs": {"9": {"images": [{"filename": "ok.png", "subfolder": "image", "type": "output"}]}},
+                        }
+                    }
+                return {}
+
+            def fake_start_comfy(unload_existing=False, force_restart=False):
+                state["restarts"].append((unload_existing, force_restart))
+                state["argv"] = ["/content/ComfyUI/main.py", "--fast"]
+                return True, "restarted"
+
+            fake_torch = types.ModuleType("torch")
+            fake_torch.cuda = types.SimpleNamespace(
+                is_available=lambda: True,
+                mem_get_info=lambda _dev="cuda": (int(state["free_gb"] * (1024 ** 3)), int(95 * (1024 ** 3))),
+                get_device_capability=lambda _idx=0: (12, 0),
+                backends=None,
+            )
+
+            app_g = {
+                "COMFY_BACKEND": 28188,
+                "COMFYUI_STATE": {"local_port": 28188, "is_running": True},
+                "MODEL_CATALOG": {},
+                "COMFY_PRESET_WORKFLOW_PACKS": [],
+                "_comfy_api_json_request": fake_json,
+                "start_comfyui_core": fake_start_comfy,
+                "_resolve_comfyui_persistence_paths": lambda: (str(comfy_root), str(comfy_root), "local_only", "SSD", False),
+            }
+            self.assertTrue(addon.install_comfy_h3_image_addon(app_g))
+            app_g["_ACTIVATED_CTX"] = None
+            req_off = types.SimpleNamespace(
+                soundscape_prompt=addon.H3_IMAGE_OPTS_PREFIX + '{"lora_enabled": false, "lora_strength": 0.0}'
+            )
+            addon._ACTIVE_JOB_CTX.req = req_off
+            try:
+                with (
+                    mock.patch.dict(sys.modules, {"torch": fake_torch}),
+                    mock.patch("backend.colab_runtime.h3_image_comfy_addon.time.sleep", return_value=None),
+                ):
+                    # A: 4 refs while --highvram -> restarts ComfyUI once (no redundant /free needed after restart)
+                    res_a = app_g["run_minimax_h3_image_inference"]({"port": 28188}, "p", 2048, 2048, 1, ref_images=ref_imgs)
+                    self.assertEqual(res_a.size, (256, 256))
+                    self.assertEqual(state["restarts"], [(False, True)])
+                    self.assertEqual(state["frees"], [])
+
+                    # B: 4 refs with no --highvram and free_gb=40 (<55) -> calls /free once before /prompt
+                    res_b = app_g["run_minimax_h3_image_inference"]({"port": 28188}, "p", 2048, 2048, 2, ref_images=ref_imgs)
+                    self.assertEqual(res_b.size, (256, 256))
+                    self.assertEqual(len(state["restarts"]), 1)
+                    self.assertEqual(len(state["frees"]), 1)
+
+                    # C: 1 ref with free_gb=40 -> skips /free and restart
+                    res_c = app_g["run_minimax_h3_image_inference"]({"port": 28188}, "p", 2048, 2048, 3, ref_images=ref_imgs[:1])
+                    self.assertEqual(res_c.size, (256, 256))
+                    self.assertEqual(len(state["frees"]), 1)
+
+                    # D: ComfyUI error status extracts concise OOM reason
+                    state["error_mode"] = True
+                    with self.assertRaisesRegex(RuntimeError, r"OOM @ MiniMaxH3ImageConditioning#5.*CUDA out of memory"):
+                        app_g["run_minimax_h3_image_inference"]({"port": 28188}, "p", 2048, 2048, 4, ref_images=ref_imgs[:1])
+            finally:
+                addon._ACTIVE_JOB_CTX.req = None
 
 
 if __name__ == "__main__":
