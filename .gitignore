@@ -162,3 +162,6 @@ diagrams/
 
 # Cached pinned EasyColab runtime server assets (app.py, runtime_auth.py, installed.json).
 /components/colab-runtime/
+
+# Installed Ideogram 4.6 MLX weights/uploads/jobs/config; source lives in extensions/ideogram46.
+/components/ideogram46/

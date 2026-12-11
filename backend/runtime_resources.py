@@ -13,13 +13,21 @@ class IdleWorkerCoordinator:
     def __init__(self, workers):
         self._workers = dict(workers)
 
+    def register(self, name, release):
+        if not callable(release):
+            raise TypeError('worker release callback must be callable')
+        key = str(name or '').strip()
+        if not key:
+            raise ValueError('worker name cannot be empty')
+        self._workers[key] = release
+
     def release_other(self, owner):
-        for name, release in self._workers.items():
+        for name, release in list(self._workers.items()):
             if name != owner:
                 release()
 
     def release_all(self):
-        for release in self._workers.values():
+        for release in list(self._workers.values()):
             release()
 
 

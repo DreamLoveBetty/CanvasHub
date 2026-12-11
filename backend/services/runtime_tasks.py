@@ -197,6 +197,10 @@ def _infer_main_task_meta(task_type: str, params: dict[str, Any]) -> dict[str, s
             'operation_label': '文件生成' if ttype == 'gpt-file' else ('图像编辑' if 'edit' in ttype else '图像生成'),
             'detail_title': '任务状态详情',
         }
+    from .. import local_extensions
+    ext_meta = local_extensions.task_meta_for(ttype)
+    if ext_meta:
+        return dict(ext_meta)
     return {
         'task_domain': 'generation',
         'provider_route': gpt_route,

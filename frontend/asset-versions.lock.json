@@ -207,8 +207,8 @@
     "sha256": "7a198dbe2a760e25718fa08bbd28cd2db1168603af944e2ddecdb2a49eec426a"
    },
    "scripts/desktop-canvas.js": {
-    "v": "20261205-colab-upscale1",
-    "sha256": "a6f38faa024fc636dd4fcf16c8935f725d5c171af4875ca40614e65329e1a5b8"
+    "v": "20261211-ext-prompt-ports1",
+    "sha256": "2099ded3c471faa9c964757d6864bc498c35159267fe778eeae4966fbe600651"
    },
    "scripts/desktop-colab-api.js": {
     "v": "20261202-audit-fix1",

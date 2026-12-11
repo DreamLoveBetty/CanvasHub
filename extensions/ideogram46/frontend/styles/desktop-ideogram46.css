@@ -1,0 +1,233 @@
+/* Styles and layout for the Ideogram 4.6 MLX BF16 node and model-tools card. */
+body.desk-app .desk-node--ideogram46 {
+  width: 660px;
+  min-width: 660px;
+  min-height: 400px;
+  height: auto;
+  padding: 14px;
+  overflow: visible;
+}
+
+body.desk-app .desk-ideogram46__header {
+  flex: 0 0 auto;
+  margin-bottom: 6px;
+}
+
+body.desk-app .desk-ideogram46__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: visible;
+}
+
+body.desk-app .desk-ideogram46__banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--desk-radius);
+  border: 1px solid var(--desk-color-warning-border, var(--desk-color-control-border));
+  background: var(--desk-color-warning-soft, var(--desk-color-control-bg));
+  color: var(--desk-ink);
+  font-size: var(--desk-font-size-caption);
+}
+
+body.desk-app .desk-ideogram46__banner[hidden] {
+  display: none;
+}
+
+body.desk-app .desk-ideogram46__banner span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.desk-app .desk-ideogram46__banner button {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: var(--desk-radius);
+  border: 1px solid var(--desk-color-control-border);
+  background: var(--desk-color-control-bg);
+  color: var(--desk-ink);
+  cursor: pointer;
+}
+
+body.desk-app .desk-ideogram46__grid {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin: 0;
+}
+
+body.desk-app .desk-ideogram46__grid--model {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  align-items: end;
+}
+
+body.desk-app .desk-ideogram46__grid--params {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+body.desk-app .desk-ideogram46__grid label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+body.desk-app .desk-ideogram46__grid label > span {
+  color: var(--desk-muted);
+  font-size: var(--desk-font-size-caption);
+  font-weight: var(--desk-font-weight-semibold);
+}
+
+body.desk-app .desk-ideogram46__grid .desk-select-shell {
+  width: 100%;
+}
+
+body.desk-app .desk-ideogram46__mode {
+  min-width: 0;
+  padding: 0 10px;
+  font-size: var(--desk-font-size-label);
+  text-overflow: ellipsis;
+}
+
+body.desk-app .desk-ideogram46__references {
+  display: flex;
+  flex: 0 0 30px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: auto;
+  color: var(--desk-muted);
+  font-size: var(--desk-font-size-micro);
+}
+
+body.desk-app .desk-ideogram46__references[hidden] {
+  display: none;
+}
+
+body.desk-app .desk-ideogram46__reference {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 5px;
+  background: var(--desk-color-control-bg);
+  border: 1px solid var(--desk-color-control-border);
+  border-radius: var(--desk-radius);
+}
+
+body.desk-app .desk-ideogram46__reference > span {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.desk-app .desk-ideogram46__reference > button {
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  padding: 0;
+}
+
+body.desk-app .desk-ideogram46__footer {
+  flex: 0 0 auto;
+  min-height: 70px;
+  margin-top: auto;
+}
+
+body.desk-app .desk-ideogram46__footer .desk-switch[hidden] {
+  display: none;
+}
+
+body.desk-app .desk-ideogram46__meta {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+body.desk-app .desk-ideogram46__meta > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.desk-app .desk-ideogram46__meta [data-ideogram46-runtime] {
+  flex: 1 1 auto;
+}
+
+body.desk-app .desk-ideogram46__progress {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  right: auto;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+body.desk-app .desk-ideogram46__progress[hidden] {
+  display: none;
+}
+
+body.desk-app .desk-node--ideogram46:has(.desk-select-shell.is-open, .desk-select-menu.is-closing) {
+  z-index: 30;
+}
+
+body.desk-app .desk-ideogram46-tools__files {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+body.desk-app .desk-ideogram46-tools__file {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 7px 9px;
+  background: var(--desk-color-control-bg);
+  border: 1px solid var(--desk-color-control-border);
+  border-radius: var(--desk-radius);
+}
+
+body.desk-app .desk-ideogram46-tools__file span,
+body.desk-app .desk-ideogram46-tools__file em {
+  font-style: normal;
+  font-size: var(--desk-font-size-micro);
+  color: var(--desk-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.desk-app .desk-ideogram46-tools__file strong {
+  font-size: var(--desk-font-size-micro);
+  color: var(--desk-ink);
+}
+
+body.desk-app .desk-ideogram46-tools__file.is-missing {
+  border-color: var(--desk-color-warning-border, var(--desk-color-control-border));
+}
+
+body.desk-app .desk-ideogram46-tools__form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+body.desk-app .desk-ideogram46-tools__form label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.desk-app .desk-ideogram46-tools__form label > span {
+  font-size: var(--desk-font-size-micro);
+  color: var(--desk-muted);
+  font-weight: var(--desk-font-weight-semibold);
+}

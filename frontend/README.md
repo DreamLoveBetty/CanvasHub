@@ -244,7 +244,8 @@ ID；下拉显示服务端返回的真实模型名称，而不是把量化方案
 ## 扩展注册（`desktop-local-extensions.js`）
 
 - 支持两级同构扩展接入：受跟踪的内置扩展目录 `extensions/<id>/plugin.py`（资源前缀 `/ext/<id>/`）与未跟踪的本机可选扩展目录 `local_extensions/<id>/plugin.py`（资源前缀 `/local-ext/<id>/`，可用 `CANVASHUB_DISABLE_LOCAL_EXTENSIONS=1` 关闭）。后端均通过 `/desktop.html` 占位符动态注入静态资源。
-- 扩展脚本在 `desktop-local-extensions.js` 动态注册菜单项（含 `paletteGroup`）、画布领域控制器（`createCanvasDomain`）、设置中心模型工具卡（`createModelTools`）、端口缺口选择器、Stepper 作用域、下拉变体、提交与历史标签以及视频来源白名单；核心模块（含 `desktop-settings.js`）不静态引用任何扩展。
+- 扩展脚本在 `desktop-local-extensions.js` 动态注册菜单项（含 `paletteGroup`）、画布领域控制器（`createCanvasDomain`，宿主注入通用文本读取端口 `getConnectedTextNodes`、`getVisibleInputPrompt`、`materializeTextNode`）、设置中心模型工具卡（`createModelTools`）、端口缺口选择器、Stepper 作用域、下拉变体、提交与历史标签以及视频来源白名单；核心模块（含 `desktop-settings.js`）不静态引用任何扩展。
+- 内置生图节点扩展 `extensions/ideogram46/` 提供画布节点 `Ideogram 4.6 · MLX`（自动区分文生图与最多 4 张参考图编辑、Magic Prompt 开关与编辑模式 `Snapback` 局部保真）、API 适配器及模型工具卡片（权重目录绑定与常驻显存卸载）。
 
 CanvasHub keeps its Vanilla JS clients and existing JSON APIs. This is a build
 layer, not a React/Vue migration, a new backend, or a runtime dependency.

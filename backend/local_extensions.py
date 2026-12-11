@@ -78,7 +78,18 @@ class LocalExtensionHost:
     app_data_dir: Path
     asset_url_prefix: str = "/local-ext"
     release_local_image_memory: Callable[[], Any] | None = None
+    register_local_image_memory: Callable[[str, Callable[[], Any]], Any] | None = None
+    release_other_local_image_memory: Callable[[str], Any] | None = None
     create_task: Callable[..., Any] | None = None
+    get_task: Callable[..., Any] | None = None
+    get_all_tasks: Callable[..., Any] | None = None
+    update_task: Callable[..., Any] | None = None
+    update_task_status: Callable[..., Any] | None = None
+    update_task_fields: Callable[..., Any] | None = None
+    daily_output_dir: Callable[[], Path] | None = None
+    write_prompt_sidecar: Callable[..., Any] | None = None
+    send_document: Callable[..., Any] | None = None
+    call_prompt_model: Callable[..., Any] | None = None
     attach_lineage_params: Callable[..., Any] | None = None
     process_image_enhancement_task: Callable[..., Any] | None = None
     _registry: "LocalExtensionRegistry" = field(repr=False, default=None)  # type: ignore[assignment]
@@ -111,6 +122,21 @@ class LocalExtensionHost:
             label=str(label or normalized),
             filename_prefixes=clean_prefixes,
         )
+
+    def register_task_meta(self, task_type: str, meta: dict[str, str]) -> None:
+        normalized = str(task_type or "").strip().lower()
+        if not normalized or not re.fullmatch(r"[a-z0-9_-]+", normalized):
+            raise ValueError(f"Invalid task type: {task_type!r}")
+        if not isinstance(meta, dict):
+            raise TypeError("task meta must be a dict")
+        required = ("task_domain", "provider_route", "node_title", "operation_label", "detail_title")
+        cleaned: dict[str, str] = {}
+        for field_name in required:
+            val = meta.get(field_name)
+            if not isinstance(val, str):
+                raise ValueError(f"task meta field {field_name!r} must be a string")
+            cleaned[field_name] = val.strip()
+        self._registry._task_meta[normalized] = cleaned
 
     def register_frontend_assets(
         self,
@@ -148,6 +174,7 @@ class LocalExtensionRegistry:
         self._startup_hooks: list[tuple[str, Callable[[], Any]]] = []
         self._video_stores: dict[str, Any] = {}
         self._asset_providers: dict[str, AssetProviderMeta] = {}
+        self._task_meta: dict[str, dict[str, str]] = {}
         self._frontend_assets: dict[str, FrontendAssetEntry] = {}
         self._styles: list[FrontendAssetEntry] = []
         self._scripts: list[FrontendAssetEntry] = []
@@ -158,6 +185,7 @@ class LocalExtensionRegistry:
         self._startup_hooks.clear()
         self._video_stores.clear()
         self._asset_providers.clear()
+        self._task_meta.clear()
         self._frontend_assets.clear()
         self._styles.clear()
         self._scripts.clear()
@@ -169,7 +197,18 @@ class LocalExtensionRegistry:
         *,
         app_data_dir: Path,
         release_local_image_memory: Callable[[], Any] | None = None,
+        register_local_image_memory: Callable[[str, Callable[[], Any]], Any] | None = None,
+        release_other_local_image_memory: Callable[[str], Any] | None = None,
         create_task: Callable[..., Any] | None = None,
+        get_task: Callable[..., Any] | None = None,
+        get_all_tasks: Callable[..., Any] | None = None,
+        update_task: Callable[..., Any] | None = None,
+        update_task_status: Callable[..., Any] | None = None,
+        update_task_fields: Callable[..., Any] | None = None,
+        daily_output_dir: Callable[[], Path] | None = None,
+        write_prompt_sidecar: Callable[..., Any] | None = None,
+        send_document: Callable[..., Any] | None = None,
+        call_prompt_model: Callable[..., Any] | None = None,
         attach_lineage_params: Callable[..., Any] | None = None,
         process_image_enhancement_task: Callable[..., Any] | None = None,
         environ: dict[str, str] | None = None,
@@ -213,7 +252,18 @@ class LocalExtensionRegistry:
                         app_data_dir=Path(app_data_dir),
                         asset_url_prefix=asset_prefix,
                         release_local_image_memory=release_local_image_memory,
+                        register_local_image_memory=register_local_image_memory,
+                        release_other_local_image_memory=release_other_local_image_memory,
                         create_task=create_task,
+                        get_task=get_task,
+                        get_all_tasks=get_all_tasks,
+                        update_task=update_task,
+                        update_task_status=update_task_status,
+                        update_task_fields=update_task_fields,
+                        daily_output_dir=daily_output_dir,
+                        write_prompt_sidecar=write_prompt_sidecar,
+                        send_document=send_document,
+                        call_prompt_model=call_prompt_model,
                         attach_lineage_params=attach_lineage_params,
                         process_image_enhancement_task=process_image_enhancement_task,
                         _registry=self,
@@ -249,6 +299,11 @@ class LocalExtensionRegistry:
 
     def asset_providers(self) -> dict[str, AssetProviderMeta]:
         return dict(self._asset_providers)
+
+    def task_meta_for(self, task_type: str) -> dict[str, str] | None:
+        normalized = str(task_type or "").strip().lower()
+        meta = self._task_meta.get(normalized)
+        return dict(meta) if meta else None
 
     def match_asset_provider_group(self, raw: str, provider_hint: str = "") -> str | None:
         raw_lower = str(raw or "").strip().lower()
@@ -330,7 +385,18 @@ def load_local_extensions(
     *,
     app_data_dir: Path,
     release_local_image_memory: Callable[[], Any] | None = None,
+    register_local_image_memory: Callable[[str, Callable[[], Any]], Any] | None = None,
+    release_other_local_image_memory: Callable[[str], Any] | None = None,
     create_task: Callable[..., Any] | None = None,
+    get_task: Callable[..., Any] | None = None,
+    get_all_tasks: Callable[..., Any] | None = None,
+    update_task: Callable[..., Any] | None = None,
+    update_task_status: Callable[..., Any] | None = None,
+    update_task_fields: Callable[..., Any] | None = None,
+    daily_output_dir: Callable[[], Path] | None = None,
+    write_prompt_sidecar: Callable[..., Any] | None = None,
+    send_document: Callable[..., Any] | None = None,
+    call_prompt_model: Callable[..., Any] | None = None,
     attach_lineage_params: Callable[..., Any] | None = None,
     process_image_enhancement_task: Callable[..., Any] | None = None,
     environ: dict[str, str] | None = None,
@@ -339,12 +405,27 @@ def load_local_extensions(
         project_root,
         app_data_dir=app_data_dir,
         release_local_image_memory=release_local_image_memory,
+        register_local_image_memory=register_local_image_memory,
+        release_other_local_image_memory=release_other_local_image_memory,
         create_task=create_task,
+        get_task=get_task,
+        get_all_tasks=get_all_tasks,
+        update_task=update_task,
+        update_task_status=update_task_status,
+        update_task_fields=update_task_fields,
+        daily_output_dir=daily_output_dir,
+        write_prompt_sidecar=write_prompt_sidecar,
+        send_document=send_document,
+        call_prompt_model=call_prompt_model,
         attach_lineage_params=attach_lineage_params,
         process_image_enhancement_task=process_image_enhancement_task,
         environ=environ,
     )
     return _DEFAULT_REGISTRY
+
+
+def task_meta_for(task_type: str) -> dict[str, str] | None:
+    return _DEFAULT_REGISTRY.task_meta_for(task_type)
 
 
 def match_asset_provider_group(raw: str, provider_hint: str = "") -> str | None:
